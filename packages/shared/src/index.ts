@@ -1,5 +1,6 @@
 import express, { type Request, type Response } from 'express';
 import pg, { type PoolClient } from 'pg';
+import { createHash } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 export const db = new pg.Pool({ connectionString: process.env.DATABASE_URL });
@@ -10,6 +11,20 @@ export class HttpError extends Error {
 
 export function requireValue(condition: unknown, message: string, status = 400): asserts condition {
   if (!condition) throw new HttpError(status, message);
+}
+
+export const hashCandidateToken = (token: string) => createHash('sha256').update(token).digest('hex');
+
+export async function authorizeCandidate(candidateId: string, header?: string) {
+  const token = header?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
+  requireValue(token, 'Candidate access required', 403);
+  const { rowCount } = await db.query('SELECT 1 FROM candidates WHERE id=$1 AND access_hash=$2',
+    [candidateId,hashCandidateToken(token)]);
+  requireValue(rowCount, 'Candidate access required', 403);
+}
+
+export async function lockExam(client: PoolClient, exam: string) {
+  await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [exam]);
 }
 
 export async function transaction<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {

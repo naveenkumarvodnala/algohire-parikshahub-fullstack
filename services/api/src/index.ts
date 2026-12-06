@@ -1,23 +1,19 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
-import { appFor, db, requireValue, route } from '../../../packages/shared/src/index.js';
+import { appFor, authorizeCandidate as authorized, db, hashCandidateToken, lockExam, requireValue, route, transaction } from '../../../packages/shared/src/index.js';
 import { getObject } from '../../../packages/shared/src/storage.js';
 
 const app = appFor('api');
 
-const hash = (token: string) => createHash('sha256').update(token).digest('hex');
+app.use((_req,res,next) => {
+  res.set('Cache-Control', 'no-store');
+  next();
+});
 
 function validDate(value: unknown): value is string {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000')) return false;
   const date = new Date(value);
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0,10) === value;
-}
-
-async function authorized(candidate: string, header?: string) {
-  const token = header?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
-  requireValue(token, 'Candidate access required', 403);
-  const { rowCount } = await db.query('SELECT 1 FROM candidates WHERE id=$1 AND access_hash=$2', [candidate,hash(token)]);
-  requireValue(rowCount, 'Candidate access required', 403);
 }
 
 app.post('/candidates', route(async (req, res) => {
@@ -29,10 +25,16 @@ app.post('/candidates', route(async (req, res) => {
     validDate(dob) &&
     typeof exam === 'string' && /^[\w-]{1,100}$/.test(exam), 'Invalid application');
   const token = randomBytes(32).toString('hex');
-  const { rows: [candidate] } = await db.query(
-    `INSERT INTO candidates(id,name,district,preferences,accessibility,waived,dob,exam,access_hash)
-     VALUES(gen_random_uuid()::text,$1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
-    [name,preferences[0],preferences,accessibility,waived,dob,exam,hash(token)]);
+  const candidate = await transaction(async client => {
+    await lockExam(client, exam);
+    const frozen = await client.query('SELECT 1 FROM answer_keys WHERE exam=$1 LIMIT 1', [exam]);
+    requireValue(!frozen.rowCount, 'Exam roster is frozen', 409);
+    const { rows: [row] } = await client.query(
+      `INSERT INTO candidates(id,name,district,preferences,accessibility,waived,dob,exam,access_hash)
+       VALUES(gen_random_uuid()::text,$1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
+      [name,preferences[0],preferences,accessibility,waived,dob,exam,hashCandidateToken(token)]);
+    return row;
+  });
   res.status(201).json({ ...candidate,token });
 }));
 

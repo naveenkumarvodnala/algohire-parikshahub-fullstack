@@ -22,6 +22,7 @@ The SQL bootstrap runs only on an empty PostgreSQL volume. To keep an older volu
 ```sh
 docker compose exec -e LIVE_TESTS=1 api npm test
 docker compose exec api npm run scenario -- all 42
+docker compose exec api npm run scenario -- all 73
 docker compose exec api npm run scenario -- 4 42
 docker compose exec api npm run load
 docker compose up -d --scale cards-worker=2 --scale scoring-worker=2
@@ -30,6 +31,8 @@ docker compose up -d --scale cards-worker=2 --scale scoring-worker=2
 The runner supports `1`, `2`, `4`, `7`, `10` and `all`. Each invocation creates isolated demo data. A seed controls the allocation fixture while each run uses a fresh namespace. Scenario 4 sends SIGKILL to a demo worker in flight. Compose restarts it. The load command creates published sample results and then measures authenticated result lookups.
 
 With Node installed locally, `npm ci`, `npm run build`, `npm run build:web`, and `npm test` run the builds and allocation invariant checks. Set `LIVE_TESTS=1` in the process environment to run the live tests against a running stack.
+
+Payment intent creation requires the candidate access token as `Authorization: Bearer <token>`. The simulator callback and exam operations are local demo endpoints. The first answer-key revision closes applications and new payment intents for that exam.
 
 ## Documents
 

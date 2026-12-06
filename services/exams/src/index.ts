@@ -1,14 +1,13 @@
 import { createHash } from 'node:crypto';
 import express from 'express';
 import { allocate } from '../../../packages/shared/src/allocation.js';
-import { appFor, db, emit, queue, requireValue, route, transaction } from '../../../packages/shared/src/index.js';
+import { appFor, db, emit, lockExam, queue, requireValue, route, transaction } from '../../../packages/shared/src/index.js';
 import { objectBytes, putObject } from '../../../packages/shared/src/storage.js';
 
 const app = appFor('exams');
 const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 const identifier = (value: unknown) => typeof value === 'string' && /^[\w-]{1,100}$/.test(value);
 const digest = (value: unknown) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
-const lock = 'SELECT pg_advisory_xact_lock(hashtextextended($1,0))';
 const options = ['A','B','C','D'];
 
 app.post('/exams/:exam/centres', route(async (req, res) => {
@@ -20,14 +19,14 @@ app.post('/exams/:exam/centres', route(async (req, res) => {
     counts.every(count => Number.isInteger(count) && count >= 0) &&
     counts.reduce((sum, count) => sum + count, 0) <= 1200, 'Invalid centre');
   await transaction(async client => {
-    await client.query(lock, [exam]);
-    await client.query('INSERT INTO centres VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING', [exam,id,district,shift]);
+    await lockExam(client, exam);
+    const created = await client.query('INSERT INTO centres VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING', [exam,id,district,shift]);
     const { rows: [centre] } = await client.query('SELECT district FROM centres WHERE exam=$1 AND id=$2 AND shift=$3', [exam,id,shift]);
     requireValue(centre.district === district, 'Centre already configured', 409);
     const { rows: existing } = await client.query(
       'SELECT features,count(*)::int AS count FROM seats WHERE exam=$1 AND centre_id=$2 AND shift=$3 GROUP BY features',
       [exam,id,shift]);
-    if (existing.length) {
+    if (!created.rowCount) {
       requireValue(counts.every((count, features) => count === (existing.find(row => row.features === features)?.count ?? 0)),
         'Seat configuration is immutable', 409);
       return;
@@ -44,7 +43,7 @@ app.post('/exams/:exam/centres', route(async (req, res) => {
 app.post('/exams/:exam/allocate', route(async (req, res) => {
   const { exam } = req.params;
   const result = await transaction(async client => {
-    await client.query(lock, [exam]);
+    await lockExam(client, exam);
     const { rows: applicants } = await client.query(
       `SELECT c.id,c.preferences,c.accessibility FROM candidates c
        WHERE c.exam=$1 AND (c.waived OR EXISTS(SELECT 1 FROM exam_eligibility e WHERE e.candidate_id=c.id))
@@ -160,7 +159,7 @@ app.post('/uploads/:id/complete', route(async (req,res) => {
     let sheets: any;
     try { sheets = JSON.parse(content.toString('utf8')); } catch { requireValue(false, 'Invalid sheet batch JSON', 422); }
     requireValue(Array.isArray(sheets) && sheets.length > 0 && sheets.length <= 1000, 'Invalid sheet batch', 422);
-    await client.query(lock, [upload.exam]);
+    await lockExam(client, upload.exam);
     const { rowCount: frozen } = await client.query('SELECT 1 FROM answer_keys WHERE exam=$1 LIMIT 1', [upload.exam]);
     let inserted = 0;
     for (const sheet of sheets) {
@@ -200,7 +199,7 @@ app.post('/exams/:exam/keys', route(async (req,res) => {
         key.length <= 4 && key.every(answer => options.includes(answer)) && new Set(key).size === key.length))),
     'Invalid key');
   await transaction(async client => {
-    await client.query(lock, [exam]);
+    await lockExam(client, exam);
     const { rows: [latest] } = await client.query('SELECT version,scored_at FROM answer_keys WHERE exam=$1 ORDER BY version DESC LIMIT 1', [exam]);
     const { rows: [same] } = await client.query(
       `SELECT version FROM answer_keys WHERE exam=$1 AND version=$2 AND answers=$3::jsonb AND reason=$4

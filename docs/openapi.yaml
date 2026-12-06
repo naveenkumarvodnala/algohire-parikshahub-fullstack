@@ -57,6 +57,7 @@ paths:
                 required: [id, token]
                 properties: {id: {type: string, format: uuid}, token: {type: string}}
         '400': {description: Invalid application}
+        '409': {description: Exam roster is frozen}
   /payments/{candidateId}:
     parameters: [{$ref: '#/components/parameters/CandidateId'}]
     get:
@@ -147,10 +148,12 @@ paths:
     parameters: [{$ref: '#/components/parameters/CandidateId'}]
     post:
       summary: Create or reuse a fee payment reference
+      security: [{candidateToken: []}]
       responses:
         '200': {$ref: '#/components/responses/Reference'}
+        '403': {$ref: '#/components/responses/Forbidden'}
         '404': {description: Candidate unavailable}
-        '409': {description: Fee was waived}
+        '409': {description: Fee was waived or the exam roster is frozen for new intents}
   /simulator/gateway/charge:
     servers: [{url: 'http://localhost:3001'}]
     post:

@@ -27,3 +27,34 @@ The following load tests ran from the API container against authenticated result
 | 4,000 | 100 | 7.28 s | 549.5/s | 176.1 ms | 266.7 ms | 386.0 ms | 0 |
 
 Increasing concurrency from 25 to 100 more than doubled throughput while p95 latency rose about 70%. This run used a small dataset with one hot candidate. The component-level bottleneck and result-day capacity remain unmeasured.
+
+### Submission audit
+
+The original Compose suite passed 6/6, and the standalone runner passed with seeds 42 and 73. Additional baseline regressions reproduced anonymous payment-intent creation (HTTP 200), changes to an already configured empty centre (HTTP 204), and applications accepted after roster freeze (HTTP 201). The patched stack passed all six live tests with zero skips and both standalone seeds. Docker recorded three card-container restarts across those runs. The Windows `npm ci`, TypeScript build and Vite build passed. A subsequent local test run passed the unit test and skipped five live tests as configured. The OpenAPI method and path comparison matched all 21 operations.
+
+A separate checkout containing the audit patch started on alternate loopback ports with fresh PostgreSQL and MinIO volumes. The database initially contained zero candidates. The seed 42 runner passed all five scenarios. A read-only SQL check counted one capture, one payment, one payment confirmation event, 18 cards, and 18 card-ready events. A browser smoke check on the main patched stack passed registration, authenticated seat lookup, published score and rank, the result response's `no-store` header, and PDF download.
+
+| Build | Requests | Concurrency | Elapsed | Successful lookups/s | p50 | p95 | p99 | Errors |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Baseline | 1,000 | 25 | 4.79 s | 208.8 | 106.7 ms | 195.9 ms | 295.0 ms | 0 |
+| Patched | 1,000 | 25 | 2.45 s | 408.7 | 52.1 ms | 100.2 ms | 133.2 ms | 0 |
+
+These are individual runs on one synthetic candidate. They do not establish a performance improvement attributable to the patch.
+
+### Three-minute walkthrough
+
+Before recording, allow time for image pulls and builds:
+
+```sh
+docker compose up --build -d --wait
+```
+
+During the walkthrough, open http://localhost:5173 and submit a synthetic application. Use **Check status** to show authenticated access. Run the live suite to demonstrate the five scenarios with an actual card-worker crash, then run the result lookup benchmark:
+
+```sh
+docker compose exec -T -e LIVE_TESTS=1 api npm test
+docker compose exec -T api npm run scenario -- all 73
+docker compose exec -T api npm run load
+```
+
+Use the output to explain the timeout replay, deterministic allocation, card recovery, resumable upload, and versioned re-scoring. Call out the synthetic sheets, omitted photos and production deployment gaps.

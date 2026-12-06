@@ -20,7 +20,7 @@ export async function request(base, path, { method = 'GET', body, token, status 
     return Buffer.from(await response.arrayBuffer());
   }
   const raw = await response.text();
-  assert.equal(response.status, status, `${method} ${path}: ${raw}`);
+  assert.ok([status].flat().includes(response.status), `${method} ${path}: received HTTP ${response.status}, expected ${status}`);
   return response.headers.get('content-type')?.includes('application/json') ? JSON.parse(raw) : raw;
 }
 
@@ -38,15 +38,18 @@ function fixture(seed, number) {
   const exam = `s${number}-${seed}-${randomUUID()}`;
   const path = `/exams/${exam}`;
   const post = (url, body, status = 200) => request(exams,url,{method:'POST',body,status});
+  const apply = (i, { preferences = ['North','South','West'], accessibility = 0, waived = true } = {}, status = 201) =>
+    request(api,'/candidates',{ method:'POST', status,
+      body:{ name:`Demo ${i}`, exam, preferences, accessibility, waived, dob:'2000-01-01' } });
   return {
     exam,
-    candidate: async (i, { preferences = ['North','South','West'], accessibility = 0, waived = true } = {}) => {
-      const { id,token } = await request(api,'/candidates',{ method:'POST', status:201,
-        body:{ name:`Demo ${i}`, exam, preferences, accessibility, waived, dob:'2000-01-01' } });
+    apply,
+    candidate: async (i, options) => {
+      const { id,token } = await apply(i, options);
       credentials.set(id,token);
       return id;
     },
-    centre: (id,district,shift,counts) => post(path+'/centres',{ id,district,shift,counts },204),
+    centre: (id,district,shift,counts,status=204) => post(path+'/centres',{ id,district,shift,counts },status),
     allocate: () => post(path+'/allocate',{}),
     cards: () => post(path+'/cards',{},202),
     progress: () => request(exams,path+'/card-progress'),
@@ -59,12 +62,12 @@ function fixture(seed, number) {
 const own = (route,id,status = 200) => request(api,`/${route}/${id}`,{token:credentials.get(id),status});
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 
-async function upload(exam, batch, id, interrupt = false, expected = 200) {
+async function upload(exam, batch, id, interrupt = false, expected = 200, checksum) {
   const bytes = Buffer.from(JSON.stringify(batch));
   const uploadPath = '/uploads/'+id;
   const put = (path,body,status = 200) => request(exams,path,{method:'PUT',body,status});
   const complete = (status = 200) => request(exams,uploadPath+'/complete',{method:'POST',status});
-  const manifest = {exam,hash:hash(bytes),bytes:bytes.length};
+  const manifest = {exam,hash:checksum ?? hash(bytes),bytes:bytes.length};
   const start = await put(uploadPath,manifest);
   if (start.finished) return complete(expected);
   const halfway = Math.floor(bytes.length/2);
@@ -90,9 +93,11 @@ export async function runScenario(number, seed = 42) {
   const f = fixture(seed, number);
   if (number === 1) {
     const waived = await f.candidate(0);
-    await request(payments,'/payments/'+waived+'/intent',{method:'POST',status:409});
+    await request(payments,'/payments/'+waived+'/intent',{method:'POST',token:credentials.get(waived),status:409});
     const id = await f.candidate(1,{waived:false});
-    const intent = () => request(payments,'/payments/'+id+'/intent',{method:'POST'});
+    const intent = (token = credentials.get(id), status = 200) => request(payments,'/payments/'+id+'/intent',{method:'POST',token,status});
+    await intent(null,403);
+    await intent(credentials.get(waived),403);
     const [first, second] = await Promise.all([intent(),intent()]);
     assert.deepEqual(first,second);
     assert.equal(first.amount,500);
@@ -118,6 +123,9 @@ export async function runScenario(number, seed = 42) {
   }
 
   if (number === 2) {
+    await f.centre('Empty','West',3,[0,0,0,0]);
+    await f.centre('Empty','West',3,[0,0,0,0]);
+    await f.centre('Empty','West',3,[1,0,0,0],409);
     await f.centre('N','North',1,[3,2,2,3]);
     await f.centre('S','South',2,[3,2,2,3]);
     const ids = [];
@@ -153,6 +161,7 @@ export async function runScenario(number, seed = 42) {
     });
     assert.deepEqual(progress,{total:count,completed:count,failed:0,crashes:1});
     assert.equal((await f.cards()).queued,0);
+    await request(api,`/cards/${ids[0]}/pdf`,{token:credentials.get(ids[1]),status:403});
     for (const id of ids) {
       assert.equal((await own('cards',id)).status,'completed');
       const pdf = await request(api,`/cards/${id}/pdf`,{token:credentials.get(id)});
@@ -177,13 +186,24 @@ export async function runScenario(number, seed = 42) {
   });
   const batch = ids.map(sheet);
   const name = i => f.exam+'-h'+i;
+  if (number===7) {
+    const bad = await upload(f.exam,batch,name(0),false,422,'0'.repeat(64));
+    assert.equal(bad.error,'Manifest checksum mismatch');
+    assert.equal((await request(exams,'/uploads/'+name(0))).finished,false);
+  }
   assert.deepEqual(await upload(f.exam,batch,name(1),true),{inserted:6,duplicate:false});
   const duplicates = await Promise.all([upload(f.exam,batch,name(2)),upload(f.exam,[...batch].reverse(),name(3))]);
   for (const result of duplicates) assert.deepEqual(result,{inserted:0,duplicate:true});
   assert.deepEqual(await upload(f.exam,batch,name(2)),{inserted:0,duplicate:true});
 
   const original = Object.fromEntries([1,2,3].map(shift=>[shift,Array.from({length:150},()=>['A'])]));
+  const unpaid = await f.candidate(99,{waived:false});
   await f.key(1,original,'Initial key');
+  assert.equal((await f.apply(100,{},409)).error,'Exam roster is frozen');
+  const lateIntent = await request(payments,'/payments/'+unpaid+'/intent',{
+    method:'POST',token:credentials.get(unpaid),status:409,
+  });
+  assert.equal(lateIntent.error,'Exam roster is frozen');
   await eventually(async () => (await own('results',ids[0])).length===1);
   if (number===7) {
     for (const id of ids) assert.equal((await own('results',id)).length,1);
@@ -217,6 +237,8 @@ export async function runScenario(number, seed = 42) {
     assert.equal(current.reason,'Three corrected questions and one dropped');
   }
   await f.key(3,revised,'Future release','2999-01-01T00:00:00Z');
+  // The next version can only be accepted after the preceding score job commits.
+  await eventually(async () => (await f.key(4,revised,'Private checkpoint',null,[202,409])).version===4);
   assert.equal((await own('results',ids[0])).length,2);
   await request(api,'/results/'+ids[0],{token:credentials.get(ids[1]),status:403});
   return {id:ids[0],token:credentials.get(ids[0])};

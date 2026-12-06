@@ -1,16 +1,21 @@
-import { appFor, db, emit, requireValue, route, transaction } from '../../../packages/shared/src/index.js';
+import { appFor, authorizeCandidate, db, emit, lockExam, requireValue, route, transaction } from '../../../packages/shared/src/index.js';
 
 const app = appFor('payments');
 
 app.post('/payments/:candidateId/intent', route(async (req, res) => {
   const candidateId = req.params.candidateId;
+  await authorizeCandidate(candidateId, req.header('authorization'));
   const reference = await transaction(async client => {
-    const { rows: [candidate] } = await client.query('SELECT waived FROM candidates WHERE id=$1 FOR UPDATE', [candidateId]);
+    const { rows: [candidate] } = await client.query('SELECT exam,waived FROM candidates WHERE id=$1', [candidateId]);
     requireValue(candidate, 'Candidate not found', 404);
     requireValue(!candidate.waived, 'Candidate has a fee waiver', 409);
+    await lockExam(client, candidate.exam);
+    const { rows: [existing] } = await client.query('SELECT reference FROM payment_intents WHERE candidate_id=$1', [candidateId]);
+    if (existing) return existing.reference;
+    const frozen = await client.query('SELECT 1 FROM answer_keys WHERE exam=$1 LIMIT 1', [candidate.exam]);
+    requireValue(!frozen.rowCount, 'Exam roster is frozen', 409);
     const { rows: [intent] } = await client.query(
-      `INSERT INTO payment_intents(candidate_id) VALUES($1)
-       ON CONFLICT(candidate_id) DO UPDATE SET candidate_id=excluded.candidate_id RETURNING reference`, [candidateId]);
+      'INSERT INTO payment_intents(candidate_id) VALUES($1) RETURNING reference', [candidateId]);
     return intent.reference;
   });
   res.json({ reference, amount: 500 });

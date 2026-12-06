@@ -22,7 +22,7 @@ flowchart LR
 
 ## Requirements and decisions
 
-- **Fees.** One application has one server-generated reference. The demo gateway stores one capture per reference. The callback requires a matching capture and locks the candidate row before inserting payment and its event in a transaction. Duplicate or delayed deliveries return the same payment ID. Waivers are inputs to this demo. There is no reconciliation policy for an external gateway that reports contradictory statuses.
+- **Fees.** An authenticated candidate can obtain one server-generated reference. The demo gateway stores one capture per reference. The callback requires a matching capture and locks the candidate row before inserting payment and its event in a transaction. Duplicate or delayed deliveries return the same payment ID. The first key closes new applications and new intents under the same exam lock used by allocation and key creation. Existing intents remain replayable. Waivers are demo inputs. Refunds or placement for a late payment after the roster freezes, and reconciliation with an external gateway, remain open.
 - **Allocation.** The order is preference round, application timestamp, then candidate ID. Each district has explicit seat inventories by centre, shift and capability. Seat features use mask 1 for ground floor and 2 for scribe. General applicants use general inventory. Accessible candidates prefer the least capable compatible seat. Existing assignments remain fixed on reruns. An exam advisory lock serializes allocators and the database independently enforces one allocation per candidate and per physical seat. A greedy pass can leave a candidate pending even when reassignment could accommodate them. The exam team must provision enough compatible seats for the priority policy.
 - **Queues.** PostgreSQL serves as the durable queue and transactional store. A worker claims one job with a row lock and acknowledges it in the same transaction as its database effects. A crash releases the lock and rolls back the acknowledgment. Card objects use a stable key and token so a replay overwrites the same object. A card becomes readable only after the card record commits. Rush reissues and photo updates are outside this slice. The services and workers share a database and therefore fall short of the brief's independent database boundary.
 - **Uploads.** A session binds expected length and SHA-256. Every acknowledged chunk is stored before its offset advances. A matching chunk replay is safe, and a gap or changed replay is rejected. Completion validates the full digest and the roster, then deduplicates by candidate and canonical content across hubs. A conflicting sheet fails the batch. JSON fixtures stand in for scanned sheets. Partial and orphaned objects need an operational cleanup policy.
@@ -33,11 +33,11 @@ flowchart LR
 
 | Scenario | Automated assertion |
 |---|---|
-| 1 | Timed-out capture, retries, concurrent and late success deliveries, one payment and eventual allocation eligibility |
-| 2 | Twenty candidates, two centre shifts, mixed capabilities, concurrent allocation and stable rerun |
-| 4 | Eighteen jobs, Linux worker killed after object write, restart, every PDF readable and no new jobs on repeat |
-| 7 | Interrupted byte upload, resumable offset, replay and conflict checks, cross-hub canonical deduplication |
-| 10 | Six sheets across three shifts, three answers changed, one dropped, score and rank history plus future release visibility |
+| 1 | Rejected anonymous and wrong-candidate intents, timed-out capture, concurrent and late success deliveries, one payment and eventual allocation eligibility |
+| 2 | Twenty candidates, two populated centre shifts, immutable empty inventory, mixed capabilities, concurrent allocation and stable rerun |
+| 4 | Eighteen jobs, Linux worker killed after object write, restart, every PDF readable, wrong-candidate download denied, and no new jobs on repeat |
+| 7 | Interrupted byte upload, resumable offset, replay and conflict checks, checksum rejection, and cross-hub canonical deduplication |
+| 10 | Six sheets across three shifts, three answers changed, one dropped, preserved score and rank history, future revision hidden after commit, and applications and new intents rejected after freeze |
 | 3, 5, 6, 8, 9, 11–18 | No complete live scenario coverage. Some underlying mechanics are shared with the core tests. |
 
 The implementation lacks real sheet images and OCR, candidate photos, card replacement, centre cancellation, attendance, review and objection workflows, notifications, department delivery, and final selection. Redis is available in Compose and remains unused. The database is bootstrapped with SQL and lacks an ORM-backed migration history. Scenario 1 simulates an hour-late delivery through replay without waiting an hour. Scenario 4 exercises the worker kill boundary on a small queue.
