@@ -49,7 +49,7 @@ Before recording, allow time for image pulls and builds:
 docker compose up --build -d --wait
 ```
 
-During the walkthrough, open http://localhost:5173 and submit a synthetic application. Use **Check status** to show authenticated access. Run the live suite to demonstrate the five scenarios with an actual card-worker crash, then run the result lookup benchmark:
+During the walkthrough, open http://localhost:5173 and click **Run reviewer demo**. The UI creates a fresh sample application, then displays the assigned seat, PDF download, and published result when the workers finish. Run the live suite to demonstrate the five scenarios with an actual card-worker crash, then run the result lookup benchmark:
 
 ```sh
 docker compose exec -T -e LIVE_TESTS=1 api npm test

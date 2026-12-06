@@ -13,7 +13,9 @@ docker compose up --build -d --wait
 - Candidate UI at http://localhost:5173
 - Candidate API on port 3000, payment simulator on 3001, exam operations on 3002
 - MinIO console at http://localhost:9001 with the local demo credentials in Compose
-- Create an application in the UI to obtain a candidate ID and access token. Save both for candidate lookups. Exam setup and hub uploads use the local operator API.
+- Create an application in the UI and save the `PH-…` application reference and private access key. The portal accepts both the displayed reference and the original candidate UUID. API clients use the candidate UUID and bearer token.
+- For the quickest walkthrough, choose **Run reviewer demo**. One click creates a synthetic application in a fresh exam, runs the real APIs, and shows the assigned seat, downloadable admit card, and published result after the workers finish.
+- **Application & status** opens the application and lookup forms on the Candidate portal. It also makes the demo operator screen available. The operator screen is for the local demo and uses the existing operator API without production role authentication.
 
 The SQL bootstrap runs only on an empty PostgreSQL volume. To keep an older volume, stop the older stack and start under a new Compose project name with `docker compose -p parikshahub-v2 up --build -d --wait`.
 
