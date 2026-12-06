@@ -1,4 +1,9 @@
 name: parikshahub
+x-http-health: &http-health
+  test: ["CMD", "node", "-e", "fetch(process.env.HEALTH_URL).then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+  interval: 3s
+  timeout: 2s
+  retries: 20
 x-app: &app
   image: parikshahub-local
   build: .
@@ -44,15 +49,27 @@ services:
       - miniodata:/data
   api:
     <<: *app
+    environment:
+      <<: *app-env
+      HEALTH_URL: http://127.0.0.1:3000/health
+    healthcheck: *http-health
     ports:
       - "127.0.0.1:3000:3000"
   payments:
     <<: *app
+    environment:
+      <<: *app-env
+      HEALTH_URL: http://127.0.0.1:3001/health
+    healthcheck: *http-health
     command: ["node","dist/services/payments/src/index.js"]
     ports:
       - "127.0.0.1:3001:3001"
   exams:
     <<: *app
+    environment:
+      <<: *app-env
+      HEALTH_URL: http://127.0.0.1:3002/health
+    healthcheck: *http-health
     command: ["node","dist/services/exams/src/index.js"]
     ports:
       - "127.0.0.1:3002:3002"
@@ -65,9 +82,14 @@ services:
       CARD_WORK_DELAY_MS: ${CARD_WORK_DELAY_MS:-0}
   scoring-worker:
     <<: *app
+    restart: on-failure
     command: ["node","dist/workers/scoring/src/index.js"]
   web:
     <<: *app
+    environment:
+      <<: *app-env
+      HEALTH_URL: http://127.0.0.1:5173/
+    healthcheck: *http-health
     command: ["node","node_modules/vite/bin/vite.js","preview","apps/web","--host","0.0.0.0","--port","5173"]
     ports:
       - "127.0.0.1:5173:5173"

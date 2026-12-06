@@ -41,6 +41,7 @@ export function route(handler: (req: Request, res: Response) => Promise<unknown>
   return (req: Request, res: Response) => {
     void handler(req, res).catch(error => {
       if (!(error instanceof HttpError)) console.error(error);
+      if (res.headersSent) { res.destroy(); return; }
       res.status(error instanceof HttpError ? error.status : 500)
         .json({ error: error instanceof HttpError ? error.message : 'Internal error' });
     });
@@ -67,7 +68,7 @@ export async function queue(kind: string, handle: (client: PoolClient, payload: 
           await client.query('ROLLBACK TO SAVEPOINT work');
           await client.query(
             `UPDATE jobs SET attempts=attempts+1,status=CASE WHEN attempts>=4 THEN 'failed' ELSE 'queued' END,
-             available_at=now()+make_interval(secs=>power(2,attempts)),updated_at=now(),last_error=$2 WHERE id=$1`,
+             available_at=clock_timestamp()+make_interval(secs=>power(2,attempts)),updated_at=clock_timestamp(),last_error=$2 WHERE id=$1`,
             [job.id, String(error).slice(0, 500)]);
           console.error(kind, job.id, error);
         }

@@ -7,6 +7,12 @@ const app = appFor('api');
 
 const hash = (token: string) => createHash('sha256').update(token).digest('hex');
 
+function validDate(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000')) return false;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0,10) === value;
+}
+
 async function authorized(candidate: string, header?: string) {
   const token = header?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
   requireValue(token, 'Candidate access required', 403);
@@ -20,7 +26,7 @@ app.post('/candidates', route(async (req, res) => {
     Array.isArray(preferences) && preferences.length === 3 && new Set(preferences).size === 3 &&
     preferences.every(value => typeof value === 'string' && value.length > 0 && value.length <= 100) &&
     Number.isInteger(accessibility) && accessibility >= 0 && accessibility <= 3 && typeof waived === 'boolean' &&
-    typeof dob === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dob) &&
+    validDate(dob) &&
     typeof exam === 'string' && /^[\w-]{1,100}$/.test(exam), 'Invalid application');
   const token = randomBytes(32).toString('hex');
   const { rows: [candidate] } = await db.query(

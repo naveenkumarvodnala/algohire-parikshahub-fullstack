@@ -2,4 +2,8 @@
 .vscode
 node_modules
 dist
+**/dist
 .env*
+.playwright-mcp
+docs
+README.md

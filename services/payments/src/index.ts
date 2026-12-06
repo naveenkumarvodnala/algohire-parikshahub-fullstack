@@ -5,8 +5,9 @@ const app = appFor('payments');
 app.post('/payments/:candidateId/intent', route(async (req, res) => {
   const candidateId = req.params.candidateId;
   const reference = await transaction(async client => {
-    const { rowCount } = await client.query('SELECT 1 FROM candidates WHERE id=$1 FOR UPDATE', [candidateId]);
-    requireValue(rowCount, 'Candidate not found', 404);
+    const { rows: [candidate] } = await client.query('SELECT waived FROM candidates WHERE id=$1 FOR UPDATE', [candidateId]);
+    requireValue(candidate, 'Candidate not found', 404);
+    requireValue(!candidate.waived, 'Candidate has a fee waiver', 409);
     const { rows: [intent] } = await client.query(
       `INSERT INTO payment_intents(candidate_id) VALUES($1)
        ON CONFLICT(candidate_id) DO UPDATE SET candidate_id=excluded.candidate_id RETURNING reference`, [candidateId]);
