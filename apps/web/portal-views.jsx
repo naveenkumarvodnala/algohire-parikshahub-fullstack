@@ -13,7 +13,7 @@ export function CandidateDashboard({ data, reference, busy, sample, onApply, onL
   const milestones = [
     [Boolean(data), 'Application submitted', 'Application registration'],
     [Boolean(data?.allocation), 'Centre assigned', data ? 'Centre assignment pending' : 'Centre assignment'],
-    [data?.card.status === 'completed', 'Admit card ready', data ? 'Admit card pending' : 'Admit card'],
+    [data?.card.status === 'completed', 'Admit card ready', data ? 'Admit card ' + (cardMessages[data.card.status]?.[0].toLowerCase() ?? 'status unavailable') : 'Admit card'],
     [Boolean(data?.results.length), 'Results published', data ? 'Results pending' : 'Examination results'],
   ];
   return <section className="examination-dashboard" aria-labelledby="portal-title">
@@ -115,13 +115,13 @@ export function CandidateCards({ data, onDownload, downloadBusy, downloadFeedbac
       </> : <p>{data ? 'Your examination centre has not been assigned yet. Please check again later.' : 'Open My Application to check your centre and seat.'}</p>}
     </Stage>
     <Stage number={2} title="Admit Card" status={data && label} ready={data?.card.status === 'completed'}>
-      <p className={data?.card.status === 'completed' ? 'desktop-description' : undefined}>{description}</p>
-      {data?.card.status === 'completed' && <p className="mobile-description">Ready · Download your PDF</p>}
+      <p className={data ? 'desktop-description' : undefined}>{description}</p>
+      {data && <p className="mobile-description">{label} · {data.card.status === 'completed' ? 'Download your PDF' : description}</p>}
       {data?.card.status === 'completed' && <button className="download-card" type="button" disabled={downloadBusy} onClick={() => onDownload(data)}>Download Admit Card</button>}
       {downloadFeedback}
     </Stage>
     <Stage number={3} title="Examination Results" status={data && (latest ? 'Published' : 'Not published')} ready={Boolean(latest)}>
-      {latest ? <Revision result={latest} label="View Detailed Marks" /> : data ? <>
+      {latest ? <><p className="mobile-description">Published</p><Revision result={latest} label="View Detailed Marks" /></> : data ? <>
         <p className="desktop-description">Your results will appear here after publication.</p>
         <p className="mobile-description">Not published yet</p>
       </> : <p>Open My Application to see published results.</p>}

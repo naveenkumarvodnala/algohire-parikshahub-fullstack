@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useState } from 'react';
 
 function choices(value, filler) {
   const text = value.toUpperCase().replace(/\s/g, '');
@@ -64,7 +64,7 @@ function OperatorStage({ number, title, description, actions, active, busy, onOp
   </section>;
 }
 
-export function OperatorDesk({ initial, resolveCandidate, request, Feedback, onLookup, onBack }) {
+export function OperatorDesk({ initial, resolveCandidate, request, Feedback, keyAttempts, onLookup, onBack }) {
   const [exam, setExam] = useState(initial.exam ?? '');
   const [reference, setReference] = useState(initial.reference ?? '');
   const [state, setState] = useState({});
@@ -72,7 +72,6 @@ export function OperatorDesk({ initial, resolveCandidate, request, Feedback, onL
   const [uploadProgress, setUploadProgress] = useState(null);
   const [publication, setPublication] = useState(null);
   const [stage, setStage] = useState(initial.exam ? 0 : null);
-  const keyAttempts = useRef(new Map());
   const examPath = () => {
     const id = exam.trim();
     if (!/^[A-Za-z0-9_-]{1,100}$/.test(id)) throw new Error('Enter the Exam ID from the candidate application.');
@@ -148,8 +147,8 @@ export function OperatorDesk({ initial, resolveCandidate, request, Feedback, onL
       const version = Number(form.get('version'));
       const reason = form.get('reason').trim();
       const identity = JSON.stringify([path, version, reason, key]);
-      if (!keyAttempts.current.has(identity)) keyAttempts.current.set(identity, new Date().toISOString());
-      const accepted = await submitDemoKey(request, path, key, version, reason, keyAttempts.current.get(identity));
+      if (!keyAttempts.has(identity)) keyAttempts.set(identity, new Date().toISOString());
+      const accepted = await submitDemoKey(request, path, key, version, reason, keyAttempts.get(identity));
       setPublication({ exam: exam.trim(), version: accepted.version, reason });
       setStage(2);
       return 'Answer key accepted. Results are set to release when scoring finishes.';

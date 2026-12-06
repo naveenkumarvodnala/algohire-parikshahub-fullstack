@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { OperatorDesk, operatorJson, submitDemoKey, uploadSyntheticSheet } from './operator.jsx';
 import { CandidateCards, CandidateDashboard, DemoProgress, Field, demoSteps } from './portal-views.jsx';
@@ -85,6 +85,8 @@ function App() {
   const [candidatePanel, setCandidatePanel] = useState(null);
   const [demoState, setDemoState] = useState({});
   const [demoData, setDemoData] = useState(null);
+  const mobileMenu = useRef(null);
+  const keyAttempts = useRef(new Map());
   const locked = Boolean(applyState.busy || lookupState.busy || demoState.busy);
   const controlsBusy = locked || Boolean(downloadState.busy);
 
@@ -93,9 +95,22 @@ function App() {
   }
 
   function openCandidatePanel(panel) {
+    if (mobileMenu.current) mobileMenu.current.open = false;
+    setShowKey(false);
+    setShowReceiptKey(false);
     setOperator(null);
     setCandidatePanel(panel);
     focusSection({ apply: 'apply-title', status: 'status-title', sample: 'reviewer-result-title', help: 'help-title' }[panel] ?? 'portal-title');
+  }
+
+  function checkReceipt() {
+    setReference(receipt.reference);
+    setKey(receipt.key);
+    setLookupState({});
+    setLookupErrors({});
+    setData(null);
+    setDownloadState({});
+    openCandidatePanel('status');
   }
 
   function showDemoStage(stage, busy = demoSteps[stage] + '…') {
@@ -271,6 +286,9 @@ function App() {
   }
 
   function openOperator(initial = {}) {
+    if (mobileMenu.current) mobileMenu.current.open = false;
+    setShowKey(false);
+    setShowReceiptKey(false);
     setOperator(initial);
     focusSection('operator-title');
   }
@@ -300,7 +318,7 @@ function App() {
           <span>ParikshaHub<small>Recruitment Examination Portal</small></span>
         </button>
         <nav className="desktop-navigation" aria-label="Main navigation">{mainNavigation}</nav>
-        <details className="mobile-navigation" key={candidatePanel ?? 'overview'}>
+        <details className="mobile-navigation" ref={mobileMenu}>
           <summary>Menu</summary>
           <nav aria-label="Mobile navigation">
             <button type="button" disabled={controlsBusy} onClick={() => openCandidatePanel('apply')}>Apply for Exam</button>
@@ -318,7 +336,7 @@ function App() {
         </nav>
       </aside>}
     <main className={operator ? 'operator-main' : 'portal-main'} id="main-content" tabIndex={-1}>
-      {operator ? <OperatorDesk initial={operator} resolveCandidate={candidateId} Feedback={Feedback}
+      {operator ? <OperatorDesk initial={operator} resolveCandidate={candidateId} Feedback={Feedback} keyAttempts={keyAttempts.current}
         onLookup={() => openCandidatePanel('status')} onBack={() => openCandidatePanel(null)} request={operatorRequest} /> : <>
         {!candidatePanel && examinationDashboard(data)}
         {candidatePanel === 'sample' && demoData && examinationDashboard(demoData)}
@@ -335,11 +353,21 @@ function App() {
         {candidatePanel === 'help' && <section className="panel workspace" aria-labelledby="help-title">
           <h1 id="help-title" tabIndex={-1}>How it works</h1>
           <ol className="help-steps">
-            <li>Apply and save the application reference and private access key.</li>
-            <li>Open My Application to check your centre, shift and seat.</li>
-            <li>Download the admit card when it is ready.</li>
-            <li>Check My Application again after results are published.</li>
+            <li><strong>Apply.</strong> Enter your details, examination ID, district preferences and any accessibility needs. Select the demo fee waiver for a local practice application. Save your application reference and private access key.</li>
+            <li><strong>Check your seat.</strong> Once the fee is confirmed or waived, the operator can assign a seat. Open My Application with both credentials to see your centre, shift and seat.</li>
+            <li><strong>Download your admit card.</strong> Return to My Application after the operator queues cards. When yours is ready, select Download Admit Card to save the PDF.</li>
+            <li><strong>View your results.</strong> After the operator uploads answers and submits the answer key, scoring and publication run automatically. Check My Application for marks, normalized score and rank. Open View Detailed Marks for question scores and revision history.</li>
           </ol>
+          <details>
+            <summary>How to run the manual operator demo</summary>
+            <ol className="help-steps">
+              <li>Create a fee-waived application with a fresh examination ID and North as the first choice. Save both credentials, then open Demo Operator and enter the same examination ID.</li>
+              <li>Under Prepare Examination, save a North centre with a seat matching your accessibility selection. Allocate seats, queue admit cards and refresh card progress until a card is ready.</li>
+              <li>Under Process Answer Sheets, enter the application reference and upload answers such as ABCD. If interrupted, submit the same examination ID, reference and answers again.</li>
+              <li>Submit answer-key revision 1 with ABCD and a reason. Under Publish Results, open candidate status and check again until the result appears. Results release automatically after scoring.</li>
+            </ol>
+          </details>
+          <p>For an automatic walkthrough, choose Try Sample Examination from the overview. It uses a fee waiver. The ₹500 payment flow is covered separately by scenario 1.</p>
           <button type="button" onClick={() => openCandidatePanel('status')}>My Application</button>
         </section>}
         <div id="application-tools">
@@ -411,7 +439,7 @@ function App() {
               </div>
               <Feedback message={copyMessage} />
               <div className="operator-actions">
-                <button type="button" disabled={controlsBusy} onClick={() => openCandidatePanel('status')}>Check My Application</button>
+                <button type="button" disabled={controlsBusy} onClick={checkReceipt}>Check My Application</button>
                 <button type="button" className="secondary" disabled={controlsBusy} onClick={() => openOperator({ exam: receipt.exam, reference: receipt.reference })}>Process this demo application</button>
               </div>
             </div>}

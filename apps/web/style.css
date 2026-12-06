@@ -45,11 +45,11 @@ button.brand:hover:not(:disabled) { background: transparent; color: var(--accent
 
 .page-heading { margin: 0 0 22px; }
 .dashboard-heading h1, .operator-heading h1 { font-size: clamp(29px, 3vw, 36px); letter-spacing: -.025em; }
-.dashboard-heading > p:last-child { margin-top: 10px; font-size: 16px; }
 .eyebrow { margin-bottom: 6px; color: var(--accent-dark); font-size: .76rem; font-weight: 750; }
 .page-heading > p:last-child, .panel-heading > p:not(.eyebrow), .summary-item p, .receipt p, .operator-subsection p {
   margin-top: 6px; font-size: .91rem; color: var(--muted);
 }
+.dashboard-heading > p:last-child { margin-top: 10px; font-size: 16px; }
 .panel { min-width: 0; padding: clamp(16px, 3vw, 26px); border: 1px solid var(--line); border-radius: 14px; background: var(--paper); }
 .workspace, .reviewer-result { max-width: 900px; }
 .dashboard-columns { display: grid; grid-template-columns: minmax(0, 730fr) minmax(0, 375fr); gap: 25px; align-items: start; }
@@ -138,7 +138,7 @@ summary { cursor: pointer; font-weight: 670; }
 .marks { display: grid; grid-template-columns: repeat(auto-fit, minmax(46px, 1fr)); gap: 4px 14px; padding-left: 22px; max-height: 240px; overflow: auto; }
 
 .operator-main { max-width: 1440px; padding: clamp(28px, 4.86vw, 70px); margin-inline: auto; }
-.operator-heading { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 10px; margin-bottom: clamp(22px, 4vw, 54px); }
+.operator-heading { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 10px; margin-bottom: clamp(22px, 4vw, 57px); }
 .operator-heading p { margin-top: 11px; color: var(--muted); font-size: 17px; }
 .operator-context { margin-bottom: 16px; }
 .operator-context label { width: min(100%, 390px); }

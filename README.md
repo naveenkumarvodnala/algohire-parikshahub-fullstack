@@ -20,6 +20,22 @@ docker compose up --build -d --wait
 
 The SQL bootstrap runs only on an empty PostgreSQL volume. To keep an older volume, stop the older stack and start under a new Compose project name with `docker compose -p parikshahub-v2 up --build -d --wait`.
 
+## Walkthrough
+
+### One-click reviewer demo
+
+Open the candidate portal and choose **Try Sample Examination**. Follow the progress as the app registers a synthetic candidate, assigns a seat, generates an admit-card PDF, uploads answers and publishes results. The completed dashboard shows the assigned centre, shift and seat, a PDF download, and the result with marks, normalized score and rank. The demo uses a fee waiver. Run scenario 1 separately to see the ₹500 payment timeout and callback checks.
+
+### Manual candidate and operator walkthrough
+
+1. **Apply.** Choose **Apply for Examination**. Use synthetic personal details, a fresh examination ID such as `manual-demo-01`, North as the first district preference, and **Apply fee waiver (demo)**. Save the application reference and private access key.
+2. **Allocate a seat.** Open **Demo Operator** and enter the same examination ID. Under **Prepare Examination**, choose **Configure Centres**, select North and shift 1, set capacity for the candidate's accessibility requirements, and select **Save centre**. Choose **Allocate Seats**, then select **Allocate seats**.
+3. **Generate and download the admit card.** Open **Generate Cards**, select **Queue admit cards**, and use **Refresh card progress** until the card is ready. Open **My Application**, enter both credentials, and select **Check status**. Confirm the centre, shift and seat, then select **Download Admit Card**. Results remain unpublished at this point.
+4. **Upload the answers.** Return to **Demo Operator**, enter the same examination ID, and open **Process Answer Sheets → Upload Answer Sheets**. Enter the application reference and synthetic answers such as `ABCD`, then select **Upload Answer Sheets**. If interrupted, reuse the exact examination ID, reference and answers to resume.
+5. **Score and release.** Open **Publish Answer Key**. Enter revision `1`, key `ABCD`, and a reason such as `Initial demo result`. Select **Submit key and start scoring**. The request schedules automatic publication after scoring.
+6. **Check the result.** Under **Publish Results**, select **Open candidate status** and use both credentials to check the result. If it is pending, check again after scoring finishes. Open **View Detailed Marks** for question-level marks and the revision reason.
+7. **Try a correction.** Submit revision `2` for the same exam with key `BC-A` and a reason. This changes three answers and drops question 3. Check candidate status again after scoring, then expand **Earlier revisions** to inspect the first result.
+
 ## Verify
 
 ```sh
