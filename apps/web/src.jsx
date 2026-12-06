@@ -353,22 +353,17 @@ function App() {
         {candidatePanel === 'help' && <section className="panel workspace" aria-labelledby="help-title">
           <h1 id="help-title" tabIndex={-1}>How it works</h1>
           <ol className="help-steps">
-            <li><strong>Apply.</strong> Enter your details, examination ID, district preferences and any accessibility needs. Select the demo fee waiver for a local practice application. Save your application reference and private access key.</li>
-            <li><strong>Check your seat.</strong> Once the fee is confirmed or waived, the operator can assign a seat. Open My Application with both credentials to see your centre, shift and seat.</li>
-            <li><strong>Download your admit card.</strong> Return to My Application after the operator queues cards. When yours is ready, select Download Admit Card to save the PDF.</li>
-            <li><strong>View your results.</strong> After the operator uploads answers and submits the answer key, scoring and publication run automatically. Check My Application for marks, normalized score and rank. Open View Detailed Marks for question scores and revision history.</li>
+            <li><strong>Apply.</strong> Save your application reference and private access key.</li>
+            <li><strong>Check your seat.</strong> Use both credentials in My Application to view your centre, shift and seat.</li>
+            <li><strong>Download your admit card</strong> from My Application when it is ready.</li>
+            <li><strong>View your results</strong> in My Application after they are published.</li>
           </ol>
-          <details>
-            <summary>How to run the manual operator demo</summary>
-            <ol className="help-steps">
-              <li>Create a fee-waived application with a fresh examination ID and North as the first choice. Save both credentials, then open Demo Operator and enter the same examination ID.</li>
-              <li>Under Prepare Examination, save a North centre with a seat matching your accessibility selection. Allocate seats, queue admit cards and refresh card progress until a card is ready.</li>
-              <li>Under Process Answer Sheets, enter the application reference and upload answers such as ABCD. If interrupted, submit the same examination ID, reference and answers again.</li>
-              <li>Submit answer-key revision 1 with ABCD and a reason. Under Publish Results, open candidate status and check again until the result appears. Results release automatically after scoring.</li>
-            </ol>
-          </details>
-          <p>For an automatic walkthrough, choose Try Sample Examination from the overview. It uses a fee waiver. The ₹500 payment flow is covered separately by scenario 1.</p>
           <button type="button" onClick={() => openCandidatePanel('status')}>My Application</button>
+          <div className="operator-subsection">
+            <h2>Demo Operator</h2>
+            <p>Open Demo Operator from the navigation or use the button below. Enter the examination ID from a fee-waived demo application, then allocate seats, generate admit cards, upload answers and submit the answer key. Results are published after scoring.</p>
+            <button type="button" className="secondary" disabled={controlsBusy} onClick={() => openOperator()}>Open Demo Operator</button>
+          </div>
         </section>}
         <div id="application-tools">
           <section id="application" hidden={candidatePanel !== 'apply'} className="panel workspace" aria-labelledby="apply-title">
