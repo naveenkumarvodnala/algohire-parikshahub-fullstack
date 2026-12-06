@@ -75,6 +75,7 @@ services:
       - "127.0.0.1:3002:3002"
   cards-worker:
     <<: *app
+    init: true
     restart: on-failure
     command: ["node","dist/workers/cards/src/index.js"]
     environment:

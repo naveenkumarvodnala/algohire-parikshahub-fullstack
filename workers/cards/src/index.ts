@@ -4,6 +4,9 @@ import { queue, emit, db } from '../../../packages/shared/src/index.js';
 import { putObject } from '../../../packages/shared/src/storage.js';
 import { setTimeout as sleep } from 'node:timers/promises';
 
+const crashSimulation = process.env.ENABLE_CARD_CRASH === '1';
+if (crashSimulation && process.pid === 1) throw new Error('Card crash simulator requires a container init process');
+
 await queue('card', async (client, { candidateId, token }) => {
   const { rows: [row] } = await client.query(
     'SELECT c.name,a.centre_id,a.shift,a.seat_no FROM candidates c JOIN allocations a ON a.candidate_id=c.id WHERE c.id=$1',
@@ -25,9 +28,13 @@ await queue('card', async (client, { candidateId, token }) => {
   doc.end();
   const key = `cards/${candidateId}.pdf`;
   await putObject(key, await rendered, 'application/pdf');
-  if (process.env.ENABLE_CARD_CRASH === '1') {
+  if (crashSimulation) {
     const crash = await db.query('UPDATE card_crash_faults SET fired=true WHERE candidate_id=$1 AND NOT fired', [candidateId]);
-    if (crash.rowCount) process.kill(process.pid, 'SIGKILL');
+    if (crash.rowCount) {
+      process.kill(process.pid, 'SIGKILL');
+      // Even if the signal does not terminate this process, the fault must never acknowledge the job.
+      await new Promise<never>(() => {});
+    }
   }
   await sleep(Number(process.env.CARD_WORK_DELAY_MS ?? 0));
   await client.query('INSERT INTO cards VALUES($1,$2,$3)', [candidateId,token,key]);

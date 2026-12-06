@@ -1,37 +1,41 @@
-# ParikshaHub — Algohire Software Engineer assessment
+# ParikshaHub
 
-> **Work in progress:** This is an initial scaffold, **not a completed submission**. See `docs/solution.md` for unimplemented scenarios and limitations.
+A local, scaled-down recruitment examination platform for the Algohire assessment. Use synthetic candidate data.
 
-## Stack
-React/Vite (planned), Node.js/Express/TypeScript, PostgreSQL, Redis, MinIO, Docker Compose.
+## Run
 
-## One-command local startup
-Requires Docker with Compose:
-```bash
-docker compose up --build
+With Docker and Compose installed, run from this directory:
+
+```sh
+docker compose up --build -d --wait
 ```
-API: http://localhost:3000/health ; MinIO console: http://localhost:9001.
 
-## Local validation
-```bash
-npm install
-npm test
-npm run scenario
-npm run load
+- Candidate UI at http://localhost:5173
+- Candidate API on port 3000, payment simulator on 3001, exam operations on 3002
+- MinIO console at http://localhost:9001 with the local demo credentials in Compose
+- Create an application in the UI to obtain a candidate ID and access token. Save both for candidate lookups. Exam setup and hub uploads use the local operator API.
+
+The SQL bootstrap runs only on an empty PostgreSQL volume. To keep an older volume, stop the older stack and start under a new Compose project name with `docker compose -p parikshahub-v2 up --build -d --wait`.
+
+## Verify
+
+```sh
+docker compose exec -e LIVE_TESTS=1 api npm test
+docker compose exec api npm run scenario -- all 42
+docker compose exec api npm run scenario -- 4 42
+docker compose exec api npm run load
+docker compose up -d --scale cards-worker=2 --scale scoring-worker=2
 ```
-The scenario runner currently checks only API health. The load script checks health only and is **not** an assessment-compliant result-lookup load test.
 
-## Architecture
-`api` is the query/candidate entrypoint; `payments` handles callbacks; `exams` queues card/sheet work; `cards-worker` and `scoring-worker` consume Redis lists. PostgreSQL holds state and a transactional outbox. These are starter components and require substantial reliability hardening.
+The runner supports `1`, `2`, `4`, `7`, `10` and `all`. Each invocation creates isolated demo data. A seed controls the allocation fixture while each run uses a fresh namespace. Scenario 4 sends SIGKILL to a demo worker in flight. Compose restarts it. The load command creates published sample results and then measures authenticated result lookups.
 
-## Required work before submission
-Implement and verify scenarios 1, 2, 4, 7, 10, deterministic allocation, durable jobs, resumable uploads, versioned re-scoring, simulator failures, scenario runner, property-based invariants, React UI, true result lookup load test, documented API/events and video.
+With Node installed locally, `npm ci`, `npm run build`, `npm run build:web`, and `npm test` run the builds and allocation invariant checks. Set `LIVE_TESTS=1` in the process environment to run the live tests against a running stack.
 
 ## Documents
-- [Solution and gaps](docs/solution.md)
-- [Operations](docs/operations.md)
-- [Events](docs/events.md)
+
+- [Solution and coverage](docs/solution.md)
+- [Operations and observed measurements](docs/operations.md)
+- [Events and queues](docs/events.md)
 - [OpenAPI](docs/openapi.yaml)
 
-## Security
-Development credentials in Docker Compose are intentionally local/demo only. Never commit real credentials or personal data.
+Algohire's follow-up removed the public deployment requirement and asked for a local walkthrough. No public instance or walkthrough video is linked.

@@ -1,15 +1,442 @@
-openapi: 3.0.3
+openapi: 3.1.0
 info:
-  title: ParikshaHub starter API
-  version: 0.1.0
-  description: Incomplete draft; see README for implemented endpoints.
+  title: ParikshaHub local API
+  version: 1.0.0
+  description: Operator and simulator routes are for the local demo. Candidate reads require an access token.
 servers:
   - url: http://localhost:3000
 paths:
   /health:
     get:
+      summary: Check database reachability
+      servers: [{url: 'http://localhost:3000'}, {url: 'http://localhost:3001'}, {url: 'http://localhost:3002'}]
       responses:
         '200':
-          description: Healthy
-        '503':
-          description: Dependency unavailable
+          description: Service is ready
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, service]
+                properties: {ok: {const: true}, service: {type: string}}
+        '500': {description: Database unavailable}
+  /candidates:
+    post:
+      summary: Create a demo application
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, exam, dob, preferences]
+              properties:
+                name: {type: string, minLength: 1, maxLength: 200}
+                exam: {type: string}
+                dob: {type: string, format: date}
+                preferences:
+                  type: array
+                  items: {type: string}
+                  minItems: 3
+                  maxItems: 3
+                  uniqueItems: true
+                accessibility:
+                  type: integer
+                  minimum: 0
+                  maximum: 3
+                  default: 0
+                  description: Ground floor is bit 1. Scribe is bit 2.
+                waived: {type: boolean, default: false}
+      responses:
+        '201':
+          description: Application created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, token]
+                properties: {id: {type: string, format: uuid}, token: {type: string}}
+        '400': {description: Invalid application}
+  /payments/{candidateId}:
+    parameters: [{$ref: '#/components/parameters/CandidateId'}]
+    get:
+      summary: Read candidate payments
+      security: [{candidateToken: []}]
+      responses:
+        '200':
+          description: Candidate payment records
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties: {id: {type: string}, status: {const: paid}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /allocations/{candidateId}:
+    parameters: [{$ref: '#/components/parameters/CandidateId'}]
+    get:
+      summary: Read candidate seat allocation
+      security: [{candidateToken: []}]
+      responses:
+        '200':
+          description: Seat allocation or null
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: 'null'
+                  - type: object
+                    properties: {centre_id: {type: string}, shift: {type: integer}, seat_no: {type: integer}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /cards/{candidateId}:
+    parameters: [{$ref: '#/components/parameters/CandidateId'}]
+    get:
+      summary: Read candidate card job status
+      security: [{candidateToken: []}]
+      responses:
+        '200':
+          description: Card status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: {status: {enum: [not_requested, queued, completed, failed]}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /cards/{candidateId}/pdf:
+    parameters: [{$ref: '#/components/parameters/CandidateId'}]
+    get:
+      summary: Download an issued admit card
+      security: [{candidateToken: []}]
+      responses:
+        '200':
+          description: Card PDF
+          content:
+            application/pdf:
+              schema: {type: string, format: binary}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {description: Card unavailable}
+  /verify/{token}:
+    parameters: [{name: token, in: path, required: true, schema: {type: string, format: uuid}}]
+    get:
+      summary: Verify a QR token without candidate details
+      responses:
+        '200':
+          description: QR validity
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: {valid: {type: boolean}}
+  /results/{candidateId}:
+    parameters: [{$ref: '#/components/parameters/CandidateId'}]
+    get:
+      summary: Read completed and released result revisions
+      security: [{candidateToken: []}]
+      responses:
+        '200':
+          description: Visible result revisions in version order
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Result'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /payments/{candidateId}/intent:
+    servers: [{url: 'http://localhost:3001'}]
+    parameters: [{$ref: '#/components/parameters/CandidateId'}]
+    post:
+      summary: Create or reuse a fee payment reference
+      responses:
+        '200': {$ref: '#/components/responses/Reference'}
+        '404': {description: Candidate unavailable}
+        '409': {description: Fee was waived}
+  /simulator/gateway/charge:
+    servers: [{url: 'http://localhost:3001'}]
+    post:
+      summary: Capture a demo fee once and optionally simulate a response timeout
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reference]
+              properties: {reference: {type: string, format: uuid}, timeout: {type: boolean, default: false}}
+      responses:
+        '200': {$ref: '#/components/responses/Reference'}
+        '400': {description: Invalid capture}
+        '404': {description: Intent unavailable}
+        '504': {description: Simulated response timeout after capture}
+  /callbacks/payment:
+    servers: [{url: 'http://localhost:3001'}]
+    post:
+      summary: Deliver a successful captured payment callback
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [candidateId, reference, status]
+              properties:
+                candidateId: {type: string, format: uuid}
+                reference: {type: string, format: uuid}
+                status: {const: success}
+      responses:
+        '200':
+          description: Confirmation or idempotent replay
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: {status: {enum: [paid, already_paid]}, paymentId: {type: string}}
+        '400': {description: Invalid callback}
+        '404': {description: Candidate unavailable}
+        '409': {description: Reference mismatch or capture unavailable}
+  /exams/{exam}/centres:
+    servers: [{url: 'http://localhost:3002'}]
+    parameters: [{$ref: '#/components/parameters/Exam'}]
+    post:
+      summary: Register immutable centre and shift seat inventory
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, district, shift, counts]
+              properties:
+                id: {type: string}
+                district: {type: string}
+                shift: {enum: [1, 2, 3]}
+                counts:
+                  description: Counts by feature mask, from 0 through 3. The sum cannot exceed 1,200.
+                  type: array
+                  items: {type: integer, minimum: 0}
+                  minItems: 4
+                  maxItems: 4
+      responses:
+        '204': {description: Inventory accepted}
+        '400': {description: Invalid inventory}
+        '409': {description: Conflicting inventory}
+  /exams/{exam}/allocate:
+    servers: [{url: 'http://localhost:3002'}]
+    parameters: [{$ref: '#/components/parameters/Exam'}]
+    post:
+      summary: Allocate eligible candidates in preference and application order
+      responses:
+        '200':
+          description: Allocation summary
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  assigned: {type: integer}
+                  unassigned: {type: array, items: {type: string, format: uuid}}
+        '409': {description: Exam roster frozen}
+  /exams/{exam}/cards:
+    servers: [{url: 'http://localhost:3002'}]
+    parameters: [{$ref: '#/components/parameters/Exam'}]
+    post:
+      summary: Queue card jobs for allocated candidates
+      responses:
+        '202':
+          description: Number of new jobs
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: {queued: {type: integer}}
+  /exams/{exam}/card-crash/{candidateId}:
+    servers: [{url: 'http://localhost:3002'}]
+    parameters: [{$ref: '#/components/parameters/Exam'}, {$ref: '#/components/parameters/CandidateId'}]
+    put:
+      summary: Arm the demo worker crash before acknowledgment
+      responses:
+        '204': {description: Crash armed}
+        '404': {description: Simulator disabled}
+        '409': {description: Allocation missing or fault already configured}
+  /exams/{exam}/card-progress:
+    servers: [{url: 'http://localhost:3002'}]
+    parameters: [{$ref: '#/components/parameters/Exam'}]
+    get:
+      summary: Read aggregate PDF issuance progress
+      responses:
+        '200':
+          description: Totals for allocated candidates
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  total: {type: integer}
+                  completed: {type: integer}
+                  failed: {type: integer}
+                  crashes: {type: integer}
+  /uploads/{id}:
+    servers: [{url: 'http://localhost:3002'}]
+    parameters: [{$ref: '#/components/parameters/UploadId'}]
+    put:
+      summary: Open or resume an upload
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [exam, hash, bytes]
+              properties:
+                exam: {type: string}
+                hash: {type: string, pattern: '^[a-f0-9]{64}$'}
+                bytes: {type: integer, minimum: 1, maximum: 8388608}
+      responses:
+        '200': {$ref: '#/components/responses/UploadProgress'}
+        '400': {description: Invalid manifest}
+        '409': {description: Inequivalent manifest for this upload ID}
+    get:
+      summary: Read the persisted offset
+      responses:
+        '200': {$ref: '#/components/responses/UploadProgress'}
+        '404': {description: Upload unavailable}
+  /uploads/{id}/parts/{offset}:
+    servers: [{url: 'http://localhost:3002'}]
+    parameters:
+      - {$ref: '#/components/parameters/UploadId'}
+      - {name: offset, in: path, required: true, schema: {type: integer, minimum: 0}}
+    put:
+      summary: Append or replay at most 1 MiB at a zero-based offset
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: {type: string, format: binary}
+      responses:
+        '200':
+          description: Current offset
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: {received: {type: integer}}
+        '400': {description: Invalid chunk}
+        '404': {description: Upload unavailable}
+        '409': {description: Unexpected offset or nonidentical replay}
+        '413': {description: Chunk exceeds limit}
+  /uploads/{id}/complete:
+    servers: [{url: 'http://localhost:3002'}]
+    parameters: [{$ref: '#/components/parameters/UploadId'}]
+    post:
+      summary: Validate and deduplicate a UTF-8 SheetBatch
+      responses:
+        '200':
+          description: Accepted unique sheets
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: {inserted: {type: integer}, duplicate: {type: boolean}}
+        '404': {description: Upload unavailable}
+        '409': {description: Incomplete upload, roster frozen, or conflicting sheet}
+        '422': {description: Manifest checksum or sheet content rejected}
+  /exams/{exam}/keys:
+    servers: [{url: 'http://localhost:3002'}]
+    parameters: [{$ref: '#/components/parameters/Exam'}]
+    post:
+      summary: Submit the next immutable answer-key revision
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version, answers, reason]
+              properties:
+                version: {type: integer, minimum: 1}
+                reason: {type: string, minLength: 1, maxLength: 500}
+                publishAt:
+                  description: Null leaves this revision private.
+                  type: [string, 'null']
+                  format: date-time
+                answers:
+                  type: object
+                  required: ['1', '2', '3']
+                  properties:
+                    '1': {$ref: '#/components/schemas/ShiftKey'}
+                    '2': {$ref: '#/components/schemas/ShiftKey'}
+                    '3': {$ref: '#/components/schemas/ShiftKey'}
+      responses:
+        '202':
+          description: Revision accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: {version: {type: integer}}
+        '400': {description: Invalid key}
+        '409': {description: Version conflict, earlier revision processing or missing sheets}
+components:
+  parameters:
+    CandidateId: {name: candidateId, in: path, required: true, schema: {type: string, format: uuid}}
+    Exam: {name: exam, in: path, required: true, schema: {type: string}}
+    UploadId: {name: id, in: path, required: true, schema: {type: string}}
+  securitySchemes:
+    candidateToken:
+      type: http
+      scheme: bearer
+      description: Access token returned by the candidate application endpoint.
+  responses:
+    Forbidden: {description: Candidate authorization failed}
+    Reference:
+      description: Immutable fee reference
+      content:
+        application/json:
+          schema:
+            type: object
+            properties: {reference: {type: string, format: uuid}, amount: {const: 500}}
+    UploadProgress:
+      description: Current byte offset and completion state
+      content:
+        application/json:
+          schema:
+            type: object
+            properties: {received: {type: integer}, finished: {type: boolean}}
+  schemas:
+    Result:
+      type: object
+      properties:
+        version: {type: integer}
+        raw: {type: string, description: Decimal raw score}
+        normalized: {type: string, description: Decimal normalized score}
+        wrong: {type: integer}
+        rank: {type: integer}
+        marks: {type: array, items: {type: number}, minItems: 150, maxItems: 150}
+        reason: {type: string}
+        sheet_digest: {type: string}
+    SheetBatch:
+      type: array
+      minItems: 1
+      maxItems: 1000
+      items:
+        type: object
+        required: [candidateId, answers]
+        properties:
+          candidateId: {type: string, format: uuid}
+          answers:
+            type: array
+            minItems: 150
+            maxItems: 150
+            items: {enum: [A, B, C, D, null]}
+    ShiftKey:
+      type: array
+      minItems: 150
+      maxItems: 150
+      items:
+        oneOf:
+          - {type: 'null', description: Dropped question}
+          - type: array
+            items: {enum: [A, B, C, D]}
+            minItems: 1
+            maxItems: 4
+            uniqueItems: true

@@ -1,20 +1,45 @@
-# ParikshaHub — initial engineering decisions
+# ParikshaHub solution
 
-## Scope and honesty
-This repository is a **starter scaffold**, not a complete assessment solution. The minimum scenarios (1, 2, 4, 7, 10) are NOT implemented or verified. No production-readiness claims.
+The core supports fee confirmation, accessible seat assignment, PDF issuance, resumable ingestion, and revisioned results. The 5 December assessment clarification calls for a scaled-down local demonstration.
 
-## Derived priorities
-1. Idempotent payment confirmation under duplicate callbacks.
-2. Deterministic, capacity-safe, accessible seat allocation.
-3. Durable card-generation jobs with restart recovery.
-4. Resumable, deduplicated answer-sheet ingestion.
-5. Versioned keys, repeatable re-scoring and result audit trail.
+```mermaid
+flowchart LR
+    Web[React candidate UI] --> API[Candidate API]
+    Gateway[Payment simulator] --> Payments[Payment service]
+    Hub[Hub runner] --> Exams[Exam service]
+    Payments -->|Payment event| Queue[(PostgreSQL jobs)]
+    Queue -->|Project eligibility| Exams
+    Exams -->|Card and score jobs| Queue
+    Queue --> Cards[Cards worker]
+    Queue --> Score[Scoring worker]
+    Exams --> MinIO[(MinIO)]
+    Cards --> MinIO
+    Cards --> PG[(PostgreSQL state)]
+    Score --> PG
+    PG --> API
+    MinIO --> API
+```
 
-## Initial decisions
-- PostgreSQL stores transactional state and a transactional outbox.
-- Redis lists are used as a *temporary* queue scaffold. They do not yet provide safe acknowledgment, lease/reclaim, DLQ or exactly-once effects; replace with BullMQ or a broker with explicit acknowledgments.
-- MinIO is present for object storage but not yet wired to the card/sheet workflows.
-- Payment callback is a demo endpoint; concurrency/idempotency must be strengthened and tested.
+## Requirements and decisions
 
-## Known gaps
-No React UI yet; no full scenario runner; no real scoring, allocation, object uploads, resumable transfers, publication gate, access controls, notification simulators, or load test of result lookups. Do not present the health-check load script as a result-day load test.
+- **Fees.** One application has one server-generated reference. The demo gateway stores one capture per reference. The callback requires a matching capture and locks the candidate row before inserting payment and its event in a transaction. Duplicate or delayed deliveries return the same payment ID. Waivers are inputs to this demo. There is no reconciliation policy for an external gateway that reports contradictory statuses.
+- **Allocation.** The order is preference round, application timestamp, then candidate ID. Each district has explicit seat inventories by centre, shift and capability. Seat features use mask 1 for ground floor and 2 for scribe. General applicants use general inventory. Accessible candidates prefer the least capable compatible seat. Existing assignments remain fixed on reruns. An exam advisory lock serializes allocators and the database independently enforces one allocation per candidate and per physical seat. A greedy pass can leave a candidate pending even when reassignment could accommodate them. The exam team must provision enough compatible seats for the priority policy.
+- **Queues.** PostgreSQL serves as the durable queue and transactional store. A worker claims one job with a row lock and acknowledges it in the same transaction as its database effects. A crash releases the lock and rolls back the acknowledgment. Card objects use a stable key and token so a replay overwrites the same object. A card becomes readable only after the card record commits. Rush reissues and photo updates are outside this slice. The services and workers share a database and therefore fall short of the brief's independent database boundary.
+- **Uploads.** A session binds expected length and SHA-256. Every acknowledged chunk is stored before its offset advances. A matching chunk replay is safe, and a gap or changed replay is rejected. Completion validates the full digest and the roster, then deduplicates by candidate and canonical content across hubs. A conflicting sheet fails the batch. JSON fixtures stand in for scanned sheets. Partial and orphaned objects need an operational cleanup policy.
+- **Scoring.** Accepted sheets and numbered keys are immutable. Each shift has 150 entries. Null key entries are dropped questions and answer arrays allow multiple accepted options. A revision transaction stores per-question mark contributions, raw marks, normalization statistics and merit rank, then marks the revision ready. Population standard deviation covers the entire supplied cohort. A shift with zero standard deviation receives the overall mean. Merit orders by normalized score, wrong answers, earlier DOB, then candidate ID. The key version also identifies the normalization run. The first key freezes roster and sheets, and requires a sheet for every allocated candidate. Attendance exceptions are outside this slice.
+- **Publication and privacy.** Each revision has an optional release time checked against the PostgreSQL clock on lookup. Earlier revisions remain readable with their reason, marks and sheet digest. Only published and completed revisions are returned. Candidate bearer tokens are separate from candidate IDs, and only the token hash is stored. Operator endpoints and the simulated gateway are intended for the loopback-only demo. Production role authentication, simulated clock injection, and signed department webhooks remain open.
+
+## Coverage
+
+| Scenario | Automated assertion |
+|---|---|
+| 1 | Timed-out capture, retries, concurrent and late success deliveries, one payment and eventual allocation eligibility |
+| 2 | Twenty candidates, two centre shifts, mixed capabilities, concurrent allocation and stable rerun |
+| 4 | Eighteen jobs, Linux worker killed after object write, restart, every PDF readable and no new jobs on repeat |
+| 7 | Interrupted byte upload, resumable offset, replay and conflict checks, cross-hub canonical deduplication |
+| 10 | Six sheets across three shifts, three answers changed, one dropped, score and rank history plus future release visibility |
+| 3, 5, 6, 8, 9, 11–18 | No complete live scenario coverage. Some underlying mechanics are shared with the core tests. |
+
+The implementation lacks real sheet images and OCR, candidate photos, card replacement, centre cancellation, attendance, review and objection workflows, notifications, department delivery, and final selection. Redis is available in Compose and remains unused. The database is bootstrapped with SQL and lacks an ORM-backed migration history. Scenario 1 simulates an hour-late delivery through replay without waiting an hour. Scenario 4 exercises the worker kill boundary on a small queue.
+
+AI assisted with implementation, test fixtures, and documentation. The verification commands and observed results are recorded in the operations document.
