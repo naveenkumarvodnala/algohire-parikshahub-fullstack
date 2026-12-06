@@ -1,11 +1,76 @@
-import express from 'express';
-import {db,redis} from '../../../packages/shared/src/index.js';
-const app=express();app.use(express.json());
-app.get('/health',async(_req,res)=>{try{await db.query('SELECT 1');await redis.ping();res.json({ok:true,service:'api'});}catch{res.status(503).json({ok:false});}});
-app.post('/candidates',async(req,res)=>{const {id,name,district}=req.body;if(!id||!name||!district)return res.status(400).json({error:'id,name,district required'});try{await db.query('INSERT INTO candidates(id,name,district) VALUES($1,$2,$3) ON CONFLICT(id) DO NOTHING',[id,name,district]);res.status(201).json({id});}catch(e){res.status(500).json({error:String(e)});}});
-app.get('/candidates/:id',async(req,res)=>{const q=await db.query('SELECT id,name,district,photo_version FROM candidates WHERE id=$1',[req.params.id]);if(!q.rows.length)return res.sendStatus(404);res.json(q.rows[0]);});
-app.get('/payments/:candidateId',async(req,res)=>{const q=await db.query('SELECT id,status FROM payments WHERE candidate_id=$1',[req.params.candidateId]);res.json(q.rows);});
-app.get('/cards/:candidateId',async(req,res)=>{const q=await db.query("SELECT id,status FROM jobs WHERE kind='card' AND payload->>'candidateId'=$1 ORDER BY updated_at DESC LIMIT 1",[req.params.candidateId]);res.json(q.rows[0]??{status:'not_requested'});});
-app.get('/results/:candidateId',async(req,res)=>{const q=await db.query('SELECT id,status,score,key_version FROM answer_sheets WHERE candidate_id=$1',[req.params.candidateId]);res.json(q.rows);});
-app.get('/outbox',async(_req,res)=>{const q=await db.query('SELECT id,topic,payload FROM outbox ORDER BY id DESC LIMIT 50');res.json(q.rows);});
-app.listen(3000,()=>console.log('API on 3000'));
+import { createHash, randomBytes } from 'node:crypto';
+import { pipeline } from 'node:stream/promises';
+import { appFor, db, requireValue, route } from '../../../packages/shared/src/index.js';
+import { getObject } from '../../../packages/shared/src/storage.js';
+
+const app = appFor('api');
+
+const hash = (token: string) => createHash('sha256').update(token).digest('hex');
+
+async function authorized(candidate: string, header?: string) {
+  const token = header?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
+  requireValue(token, 'Candidate access required', 403);
+  const { rowCount } = await db.query('SELECT 1 FROM candidates WHERE id=$1 AND access_hash=$2', [candidate,hash(token)]);
+  requireValue(rowCount, 'Candidate access required', 403);
+}
+
+app.post('/candidates', route(async (req, res) => {
+  const { name, preferences, accessibility = 0, waived = false, dob, exam } = req.body;
+  requireValue(typeof name === 'string' && name.length > 0 && name.length <= 200 &&
+    Array.isArray(preferences) && preferences.length === 3 && new Set(preferences).size === 3 &&
+    preferences.every(value => typeof value === 'string' && value.length > 0 && value.length <= 100) &&
+    Number.isInteger(accessibility) && accessibility >= 0 && accessibility <= 3 && typeof waived === 'boolean' &&
+    typeof dob === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dob) &&
+    typeof exam === 'string' && /^[\w-]{1,100}$/.test(exam), 'Invalid application');
+  const token = randomBytes(32).toString('hex');
+  const { rows: [candidate] } = await db.query(
+    `INSERT INTO candidates(id,name,district,preferences,accessibility,waived,dob,exam,access_hash)
+     VALUES(gen_random_uuid()::text,$1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
+    [name,preferences[0],preferences,accessibility,waived,dob,exam,hash(token)]);
+  res.status(201).json({ ...candidate,token });
+}));
+
+app.get('/payments/:candidateId', route(async (req, res) => {
+  await authorized(req.params.candidateId, req.header('authorization'));
+  const { rows } = await db.query('SELECT id,status FROM payments WHERE candidate_id=$1', [req.params.candidateId]);
+  res.json(rows);
+}));
+
+app.get('/allocations/:candidateId', route(async (req, res) => {
+  await authorized(req.params.candidateId, req.header('authorization'));
+  const { rows: [row] } = await db.query('SELECT centre_id,shift,seat_no FROM allocations WHERE candidate_id=$1', [req.params.candidateId]);
+  res.json(row ?? null);
+}));
+
+app.get('/cards/:candidateId', route(async (req, res) => {
+  await authorized(req.params.candidateId, req.header('authorization'));
+  const { rows: [row] } = await db.query(
+    'SELECT status FROM jobs WHERE id=$1', [`card:${req.params.candidateId}`]);
+  res.json(row ?? { status: 'not_requested' });
+}));
+
+app.get('/cards/:candidateId/pdf', route(async (req, res) => {
+  await authorized(req.params.candidateId, req.header('authorization'));
+  const { rows: [row] } = await db.query('SELECT object_key FROM cards WHERE candidate_id=$1', [req.params.candidateId]);
+  requireValue(row, 'Card is unavailable', 404);
+  const stream = await getObject(row.object_key);
+  res.type('application/pdf');
+  await pipeline(stream, res);
+}));
+
+app.get('/verify/:token', route(async (req, res) => {
+  const { rowCount } = await db.query('SELECT 1 FROM cards WHERE token::text=$1', [req.params.token]);
+  res.json({ valid: Boolean(rowCount) });
+}));
+
+app.get('/results/:candidateId', route(async (req, res) => {
+  await authorized(req.params.candidateId, req.header('authorization'));
+  const { rows } = await db.query(
+    `SELECT r.version,r.raw,r.normalized,r.wrong,r.rank,r.marks,k.reason,r.sheet_digest
+     FROM results r JOIN answer_keys k USING(exam,version)
+     WHERE candidate_id=$1 AND k.scored_at IS NOT NULL AND k.publish_at<=now()
+     ORDER BY version`, [req.params.candidateId]);
+  res.json(rows);
+}));
+
+app.listen(3000);

@@ -1,15 +1,20 @@
 name: parikshahub
 x-app: &app
+  image: parikshahub-local
   build: .
-  environment:
+  environment: &app-env
     DATABASE_URL: postgres://pariksha:pariksha@postgres:5432/pariksha
-    REDIS_URL: redis://redis:6379
     MINIO_ENDPOINT: http://minio:9000
-    NODE_ENV: development
+    MINIO_ACCESS_KEY: demoaccess
+    MINIO_SECRET_KEY: demoaccess123
+    ENABLE_CARD_CRASH: '1'
+    API_URL: http://api:3000
+    PAYMENTS_URL: http://payments:3001
+    EXAMS_URL: http://exams:3002
   depends_on:
     postgres:
       condition: service_healthy
-    redis:
+    minio:
       condition: service_started
 services:
   postgres:
@@ -19,41 +24,53 @@ services:
       POSTGRES_PASSWORD: pariksha
       POSTGRES_DB: pariksha
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U pariksha"]
-      interval: 3s
-      retries: 20
+      test: ["CMD-SHELL", "pg_isready -h localhost -U pariksha"]
+      interval: 2s
+      retries: 30
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./scripts/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
   redis:
     image: redis:7-alpine
   minio:
-    image: minio/minio:RELEASE.2025-02-07T23-21-09Z
+    image: ${MINIO_IMAGE:-dappros/minio@sha256:624bad2fe79a8613aa3c5c9b765ebcab365080b8445cf1b05c357cc7753725f0}
     command: server /data --console-address :9001
     environment:
       MINIO_ROOT_USER: demoaccess
       MINIO_ROOT_PASSWORD: demoaccess123
     ports:
-      - "9001:9001"
+      - "127.0.0.1:9001:9001"
     volumes:
       - miniodata:/data
   api:
     <<: *app
-    command: ["npx","tsx","services/api/src/index.ts"]
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
   payments:
     <<: *app
-    command: ["npx","tsx","services/payments/src/index.ts"]
+    command: ["node","dist/services/payments/src/index.js"]
+    ports:
+      - "127.0.0.1:3001:3001"
   exams:
     <<: *app
-    command: ["npx","tsx","services/exams/src/index.ts"]
+    command: ["node","dist/services/exams/src/index.js"]
+    ports:
+      - "127.0.0.1:3002:3002"
   cards-worker:
     <<: *app
-    command: ["npx","tsx","workers/cards/src/index.ts"]
+    restart: on-failure
+    command: ["node","dist/workers/cards/src/index.js"]
+    environment:
+      <<: *app-env
+      CARD_WORK_DELAY_MS: ${CARD_WORK_DELAY_MS:-0}
   scoring-worker:
     <<: *app
-    command: ["npx","tsx","workers/scoring/src/index.ts"]
+    command: ["node","dist/workers/scoring/src/index.js"]
+  web:
+    <<: *app
+    command: ["node","node_modules/vite/bin/vite.js","preview","apps/web","--host","0.0.0.0","--port","5173"]
+    ports:
+      - "127.0.0.1:5173:5173"
 volumes:
   pgdata:
   miniodata:
