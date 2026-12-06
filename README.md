@@ -22,6 +22,12 @@ The SQL bootstrap runs only on an empty PostgreSQL volume. To keep an older volu
 
 ## Walkthrough
 
+### Recorded demo video
+
+[Watch the ParikshaHub walkthrough on Loom](https://www.loom.com/share/f04b8d17062642d9a526192154ef5ddd)
+
+The video demonstrates the local frontend, examination centre allocation, admit-card generation, answer-sheet processing, results workflow, Postman API requests, and automated tests.
+
 ### One-click reviewer demo
 
 Open the candidate portal and choose **Try Sample Examination**. Follow the progress as the app registers a synthetic candidate, assigns a seat, generates an admit-card PDF, uploads answers and publishes results. The completed dashboard shows the assigned centre, shift and seat, a PDF download, and the result with marks, normalized score and rank. The demo uses a fee waiver. Run scenario 1 separately to see the ₹500 payment timeout and callback checks.
@@ -60,4 +66,4 @@ Payment intent creation requires the candidate access token as `Authorization: B
 - [Events and queues](docs/events.md)
 - [OpenAPI](docs/openapi.yaml)
 
-Algohire's follow-up removed the public deployment requirement and asked for a local walkthrough. No public instance or walkthrough video is linked.
+Algohire's follow-up removed the public deployment requirement and asked for a local walkthrough. There is no public deployment; the recorded local walkthrough is linked above.
