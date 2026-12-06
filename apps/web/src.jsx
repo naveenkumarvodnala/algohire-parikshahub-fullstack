@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { OperatorDesk, operatorJson, submitDemoKey, uploadSyntheticSheet } from './operator.jsx';
+import { CandidateCards, CandidateDashboard, DemoProgress, Field, demoSteps } from './portal-views.jsx';
+import '@fontsource-variable/inter/wght.css';
 import './style.css';
 
 const districts = ['North', 'South', 'West'];
@@ -46,6 +48,16 @@ async function api(path, options, base = '/api') {
 const access = secret => ({ headers: { authorization: `Bearer ${secret}` } });
 const operatorRequest = (path, options) => api(path, options, '/ops-api');
 
+async function waitForDemoResult(read, stalledMessage) {
+  const deadline = Date.now() + 45000;
+  while (Date.now() < deadline) {
+    const result = await read();
+    if (result) return result;
+    await new Promise(resolve => setTimeout(resolve, 750));
+  }
+  throw new Error(stalledMessage);
+}
+
 function Feedback({ busy, message, error }) {
   return <>
     <div className={busy || message ? 'feedback' : undefined} role="status">
@@ -61,21 +73,40 @@ function App() {
   const [key, setKey] = useState('');
   const [showKey, setShowKey] = useState(false);
   const [receipt, setReceipt] = useState(null);
+  const [showReceiptKey, setShowReceiptKey] = useState(false);
   const [data, setData] = useState(null);
   const [applyState, setApplyState] = useState({});
+  const [fieldErrors, setFieldErrors] = useState({});
   const [lookupState, setLookupState] = useState({});
+  const [lookupErrors, setLookupErrors] = useState({});
   const [downloadState, setDownloadState] = useState({});
   const [copyMessage, setCopyMessage] = useState('');
   const [operator, setOperator] = useState(null);
-  const [manual, setManual] = useState(false);
+  const [candidatePanel, setCandidatePanel] = useState(null);
   const [demoState, setDemoState] = useState({});
   const [demoData, setDemoData] = useState(null);
   const locked = Boolean(applyState.busy || lookupState.busy || demoState.busy);
+  const controlsBusy = locked || Boolean(downloadState.busy);
+
+  function focusSection(id) {
+    requestAnimationFrame(() => document.getElementById(id)?.focus());
+  }
+
+  function openCandidatePanel(panel) {
+    setOperator(null);
+    setCandidatePanel(panel);
+    focusSection({ apply: 'apply-title', status: 'status-title', sample: 'reviewer-result-title', help: 'help-title' }[panel] ?? 'portal-title');
+  }
+
+  function showDemoStage(stage, busy = demoSteps[stage] + '…') {
+    setDemoState({ stage, busy });
+  }
 
   async function runReviewerDemo() {
+    if (candidatePanel !== 'sample') openCandidatePanel('sample');
     setDemoData(null);
     setDownloadState({});
-    setDemoState({ busy: 'Creating a sample application…' });
+    showDemoStage(0);
     try {
       const exam = `reviewer-${crypto.randomUUID()}`;
       const examPath = `/exams/${exam}`;
@@ -84,45 +115,60 @@ function App() {
         body: JSON.stringify({ name: 'Demo Candidate', exam, dob: '2000-01-01', preferences: districts, waived: true }),
       });
       const { id, token: secret } = await response.json();
-      setDemoState({ busy: 'Assigning a seat and queueing the admit card…' });
+      const read = async route => (await api(`/${route}/${id}`, access(secret))).json();
+      showDemoStage(1);
       await operatorJson(operatorRequest, examPath + '/centres', 'POST', {
         id: 'NORTH-01', district: 'North', shift: 1, counts: [1, 0, 0, 0],
       });
       const assignment = await operatorJson(operatorRequest, examPath + '/allocate', 'POST');
       if (assignment.assigned !== 1) throw new Error('The demo seat could not be assigned. Try running the demo again.');
+      showDemoStage(2);
       await operatorJson(operatorRequest, examPath + '/cards', 'POST');
+      const card = await waitForDemoResult(async () => {
+        const current = await read('cards');
+        if (current.status === 'failed') throw new Error('The sample admit card could not be generated. Try again with a fresh sample.');
+        return current.status === 'completed' ? current : null;
+      }, 'The sample admit card is taking longer than expected. Try again with a fresh sample.');
 
-      setDemoState({ busy: 'Uploading the sample answer sheet and starting scoring…' });
+      showDemoStage(3);
       const sheet = Array.from({ length: 150 }, (_, index) => index < 4 ? 'A' : null);
       await uploadSyntheticSheet(operatorRequest, exam, id, sheet);
+      showDemoStage(4);
       await submitDemoKey(operatorRequest, examPath, Array.from({ length: 150 }, () => ['A']), 1, 'Reviewer demo result');
 
-      setDemoState({ busy: 'Waiting for the admit card and published result…' });
-      const read = async route => (await api(`/${route}/${id}`, access(secret))).json();
+      const results = await waitForDemoResult(async () => {
+        const published = await read('results');
+        return published.length ? published : null;
+      }, 'The sample result has not been published yet. Try again with a fresh sample.');
+      showDemoStage(5);
       const allocation = await read('allocations');
-      const deadline = Date.now() + 45000;
-      while (Date.now() < deadline) {
-        const [card, results] = await Promise.all([read('cards'), read('results')]);
-        if (card.status === 'failed') throw new Error('Admit card generation failed. Try the demo again.');
-        if (allocation && card.status === 'completed' && results.length > 0) {
-          setDemoData({ id, secret, allocation, card, results });
-          setDemoState({ message: 'Demo complete. Your seat, admit card, and result are ready.' });
-          return;
-        }
-        await new Promise(resolve => setTimeout(resolve, 750));
-      }
-      throw new Error('The workers did not finish within 45 seconds. Run the demo again to try a fresh sample.');
+      if (!allocation) throw new Error('The sample centre assignment could not be loaded. Try again with a fresh sample.');
+      setDemoData({ id, secret, allocation, card, results });
+      setDemoState({ stage: demoSteps.length, message: 'Sample examination complete. Your centre, admit card, and results are ready.' });
+      focusSection('portal-title');
     } catch (error) {
-      setDemoState({ error: error.message });
+      setDemoState(previous => ({ stage: previous.stage, error: error.message }));
     }
   }
 
   async function apply(event) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
+    const name = form.get('name').trim();
+    const exam = form.get('exam').trim();
+    const dob = form.get('dob');
     const preferences = ['first', 'second', 'third'].map(name => form.get(name));
-    if (new Set(preferences).size !== 3) {
-      setApplyState({ error: 'Choose a different district for each preference.' });
+    const errors = {};
+    if (!name) errors['candidate-name'] = 'Enter your full name.';
+    if (!dob) errors['candidate-dob'] = 'Enter your date of birth.';
+    if (!/^[A-Za-z0-9_-]{1,100}$/.test(exam)) errors['candidate-exam'] = 'Use letters, numbers, hyphens, or underscores for the exam ID.';
+    preferences.forEach((district, index) => {
+      if (preferences.indexOf(district) !== index) errors[`district-${index}`] = 'Choose a district you have not selected above.';
+    });
+    setFieldErrors(errors);
+    if (Object.keys(errors).length) {
+      setApplyState({ error: 'Check the highlighted fields and submit again.' });
+      focusSection(Object.keys(errors)[0]);
       return;
     }
     setApplyState({ busy: 'Submitting your application…' });
@@ -130,18 +176,20 @@ function App() {
       const response = await api('/candidates', {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
-          name: form.get('name').trim(), exam: form.get('exam').trim(), dob: form.get('dob'),
+          name, exam, dob,
           preferences, accessibility: Number(form.get('accessibility')), waived: form.has('waived'),
         }),
       });
       const candidate = await response.json();
-      const issued = { reference: applicationReference(candidate.id), key: candidate.token, exam: form.get('exam').trim() };
+      const issued = { reference: applicationReference(candidate.id), key: candidate.token, exam };
       setReceipt(issued);
+      setShowReceiptKey(false);
       setReference(issued.reference);
       setKey(issued.key);
       setShowKey(false);
       setData(null);
       setLookupState({});
+      setLookupErrors({});
       setDownloadState({});
       setCopyMessage('');
       setApplyState({ message: 'Application submitted. Save the credentials below.' });
@@ -156,8 +204,13 @@ function App() {
     const secret = key.trim();
     setData(null);
     setDownloadState({});
-    if (!id || !/^[a-f0-9]{64}$/.test(secret)) {
-      setLookupState({ error: 'Enter your full application reference and private access key.' });
+    const errors = {};
+    if (!id) errors['application-reference'] = 'Enter the full reference shown on your application.';
+    if (!/^[a-f0-9]{64}$/.test(secret)) errors['access-key'] = 'Enter the 64-character private access key.';
+    setLookupErrors(errors);
+    if (Object.keys(errors).length) {
+      setLookupState({ error: 'Check your application credentials and try again.' });
+      focusSection(Object.keys(errors)[0]);
       return;
     }
 
@@ -181,6 +234,7 @@ function App() {
     const [allocation, card, results] = outcomes.map(outcome => outcome.value);
     setData({ id, secret, allocation, card, results });
     setLookupState({ message: 'Candidate status is up to date.' });
+    openCandidatePanel(null);
   }
 
   async function download(record) {
@@ -212,131 +266,185 @@ function App() {
     setter(value);
     setData(null);
     setLookupState({});
+    setLookupErrors({});
     setDownloadState({});
   }
 
-  const summary = data => data && <div className="candidate-summary">
-    <div className="summary-item">
-      <h3>Seat allocation</h3>
-      <p>{data.allocation ? `${data.allocation.centre_id} · Shift ${data.allocation.shift} · Seat ${data.allocation.seat_no}` : 'Seat assignment pending'}</p>
-    </div>
-    <div className="summary-item">
-      <h3>Admit card</h3>
-      <p>{{ completed: 'Ready to download', queued: 'Being prepared', failed: 'Generation failed', not_requested: 'Issuance pending' }[data.card.status] ?? data.card.status}</p>
-      {data.card.status === 'completed' && <button type="button" className="secondary" disabled={locked || Boolean(downloadState.busy)} onClick={() => download(data)}>Download PDF</button>}
-      <Feedback {...(downloadState.id === data.id ? downloadState : {})} />
-    </div>
-    <div className="summary-item">
-      <h3>Results</h3>
-      {data.results.length === 0 && <p>No published results.</p>}
-      {[...data.results].reverse().map(result => <article key={result.version}>
-        <strong>Revision {result.version} · Rank {result.rank}</strong>
-        <p>Raw score {result.raw} · Normalised score {result.normalized}</p>
-        <p>{result.reason}</p>
-        <details><summary>Marks by question</summary><ol>{result.marks.map((mark, index) => <li key={index}>{mark}</li>)}</ol></details>
-      </article>)}
-    </div>
-  </div>;
+  function openOperator(initial = {}) {
+    setOperator(initial);
+    focusSection('operator-title');
+  }
+
+  function examinationDashboard(record) {
+    return <CandidateDashboard data={record} reference={record && applicationReference(record.id)} busy={controlsBusy}
+      sample={candidatePanel === 'sample'} onApply={() => openCandidatePanel('apply')} onLookup={() => openCandidatePanel('status')} onDemo={runReviewerDemo}>
+      {candidatePanel === 'sample' && <p role="status" className="sr-only">{demoState.message}</p>}
+      <CandidateCards data={record} onDownload={download} downloadBusy={controlsBusy}
+        downloadFeedback={record && downloadState.id === record.id && <Feedback {...downloadState} />} />
+    </CandidateDashboard>;
+  }
+
+  const mainNavigation = <>
+    <button type="button" disabled={controlsBusy} onClick={() => openCandidatePanel('status')}>My Application</button>
+    <button type="button" disabled={controlsBusy} onClick={() => openCandidatePanel('help')}>How it works</button>
+    <button type="button" disabled={controlsBusy} onClick={() => openOperator()}>Demo Operator</button>
+  </>;
+  const candidateNavigation = [[null, 'Overview'], ['apply', 'Apply for Exam'], ['status', 'My Application'], ['help', 'Help']];
 
   return <>
-    <header className="topbar">
-      <div className="shell topbar-inner">
-        <a href="#" className="brand"><span className="brand-mark" aria-hidden="true">PH</span>ParikshaHub</a>
-        <nav aria-label="Candidate services">
-          {operator ? <button type="button" className="nav-button" onClick={() => setOperator(null)}>Candidate portal</button> : <>
-            {manual && <button type="button" className="nav-button" disabled={locked} onClick={() => setOperator({})}>Demo operator</button>}
-            <button type="button" className="nav-button" aria-expanded={manual} aria-controls="application-tools" disabled={locked || Boolean(downloadState.busy)} onClick={() => { setManual(!manual); setDownloadState({}); }}>{manual ? 'Hide application tools' : 'Application & status'}</button>
-          </>}
+    <a className="skip-link" href="#main-content">Skip to content</a>
+    {!operator && <header className="topbar">
+      <div className="topbar-inner">
+        <button type="button" className="brand" disabled={controlsBusy} onClick={() => openCandidatePanel(null)}>
+          <span className="brand-mark" aria-hidden="true">PH</span>
+          <span>ParikshaHub<small>Recruitment Examination Portal</small></span>
+        </button>
+        <nav className="desktop-navigation" aria-label="Main navigation">{mainNavigation}</nav>
+        <details className="mobile-navigation" key={candidatePanel ?? 'overview'}>
+          <summary>Menu</summary>
+          <nav aria-label="Mobile navigation">
+            <button type="button" disabled={controlsBusy} onClick={() => openCandidatePanel('apply')}>Apply for Exam</button>
+            {mainNavigation}
+          </nav>
+        </details>
+      </div>
+    </header>}
+    <div className={operator ? 'operator-layout' : 'portal-layout'}>
+      {!operator && <aside className="portal-sidebar">
+        <nav aria-label="Candidate dashboard navigation">
+          {candidateNavigation.map(([panel, title]) => <button key={title} type="button" disabled={controlsBusy}
+            aria-current={candidatePanel === panel || (panel === null && candidatePanel === 'sample') ? 'page' : undefined}
+            onClick={() => openCandidatePanel(panel)}>{title}</button>)}
         </nav>
-      </div>
-    </header>
-    <main className="shell">
+      </aside>}
+    <main className={operator ? 'operator-main' : 'portal-main'} id="main-content" tabIndex={-1}>
       {operator ? <OperatorDesk initial={operator} resolveCandidate={candidateId} Feedback={Feedback}
-        request={operatorRequest} /> : <>
-      <div className="hero">
-        <p className="eyebrow">Recruitment examinations</p>
-        <h1>Candidate portal</h1>
-        <p>Apply for an exam, check your application status, or try the full journey with a sample application.</p>
-        <button type="button" className="hero-action" disabled={locked || Boolean(downloadState.busy)} onClick={runReviewerDemo}>{demoState.busy ? 'Running demo…' : 'Run reviewer demo'}</button>
-      </div>
-      <div className="reviewer-result">
-        <Feedback {...demoState} />
-        {demoState.message && demoData && <section className="panel" aria-labelledby="reviewer-result-title">
-          <div className="panel-heading"><h2 id="reviewer-result-title">Sample application</h2><p>{applicationReference(demoData.id)}</p></div>
-          {summary(demoData)}
+        onLookup={() => openCandidatePanel('status')} onBack={() => openCandidatePanel(null)} request={operatorRequest} /> : <>
+        {!candidatePanel && examinationDashboard(data)}
+        {candidatePanel === 'sample' && demoData && examinationDashboard(demoData)}
+        {candidatePanel === 'sample' && !demoData && <section id="reviewer-demo" className="panel reviewer-result" aria-labelledby="reviewer-result-title">
+          <div className="panel-heading">
+            <p className="eyebrow">Synthetic demonstration</p>
+            <h1 id="reviewer-result-title" tabIndex={-1}>Sample examination</h1>
+            <p>This sample uses a fee-waived candidate. The ₹500 payment scenario is covered by separate automated tests.</p>
+          </div>
+          <DemoProgress stage={demoState.stage ?? 0} />
+          <Feedback {...demoState} />
+          {demoState.error && <button type="button" className="secondary sample-retry" onClick={runReviewerDemo}>Try again with a fresh sample</button>}
         </section>}
-      </div>
-      <div className="panels" id="application-tools" hidden={!manual}>
-        <section id="application" className="panel" aria-labelledby="apply-title">
-          <div className="panel-heading">
-            <h2 id="apply-title">New application</h2>
-            <p>Enter your details and rank three preferred districts.</p>
-          </div>
-          <form onSubmit={apply} aria-busy={Boolean(applyState.busy)}>
-            <fieldset disabled={locked || Boolean(downloadState.busy)}>
-              <legend>Candidate details</legend>
-              <label>Full name<input name="name" autoComplete="name" required maxLength={200} placeholder="As shown on your ID" /></label>
+        {candidatePanel === 'help' && <section className="panel workspace" aria-labelledby="help-title">
+          <h1 id="help-title" tabIndex={-1}>How it works</h1>
+          <ol className="help-steps">
+            <li>Apply and save the application reference and private access key.</li>
+            <li>Open My Application to check your centre, shift and seat.</li>
+            <li>Download the admit card when it is ready.</li>
+            <li>Check My Application again after results are published.</li>
+          </ol>
+          <button type="button" onClick={() => openCandidatePanel('status')}>My Application</button>
+        </section>}
+        <div id="application-tools">
+          <section id="application" hidden={candidatePanel !== 'apply'} className="panel workspace" aria-labelledby="apply-title">
+            <div className="panel-heading">
+              <h1 id="apply-title" tabIndex={-1}>Apply for Examination</h1>
+              <p>Use synthetic details for the local demonstration.</p>
+            </div>
+            <form onSubmit={apply} noValidate aria-busy={Boolean(applyState.busy)} onChange={event => {
+              const id = event.target.id;
+              if (id.startsWith('district-')) {
+                setFieldErrors(previous => Object.fromEntries(Object.entries(previous).filter(([field]) => !field.startsWith('district-'))));
+              } else if (fieldErrors[id]) {
+                setFieldErrors(previous => ({ ...previous, [id]: undefined }));
+              }
+            }}>
+              <div className="registration-fields">
+                <fieldset disabled={controlsBusy}>
+                  <legend>Candidate details</legend>
+                  <Field name="candidate-name" label="Full name" error={fieldErrors['candidate-name']}>
+                    <input name="name" autoComplete="name" required maxLength={200} placeholder="As shown on your ID" />
+                  </Field>
+                  <Field name="candidate-dob" label="Date of birth" error={fieldErrors['candidate-dob']}>
+                    <input name="dob" type="date" autoComplete="bday" required />
+                  </Field>
+                </fieldset>
+                <fieldset disabled={controlsBusy}>
+                  <legend>Exam details</legend>
+                  <Field name="candidate-exam" label="Exam ID" error={fieldErrors['candidate-exam']} hint="Use the ID provided by the exam operator.">
+                    <input name="exam" defaultValue="demo" required maxLength={100} />
+                  </Field>
+                  <label>Accessibility support
+                    <select name="accessibility" aria-describedby="accessibility-help">
+                      <option value="0">No support needed</option>
+                      <option value="1">Ground-floor seat</option>
+                      <option value="2">Scribe to write answers</option>
+                      <option value="3">Ground-floor seat and scribe</option>
+                    </select>
+                    <small id="accessibility-help">Choose a ground-floor seat, help writing answers, or both.</small>
+                  </label>
+                </fieldset>
+              </div>
+              <fieldset disabled={controlsBusy}>
+                <legend>District preferences</legend>
+                <div className="fields three">
+                  {['first', 'second', 'third'].map((name, index) => <Field key={name} name={'district-' + index}
+                    label={['First choice', 'Second choice', 'Third choice'][index]} error={fieldErrors['district-' + index]}>
+                    <select name={name} defaultValue={districts[index]}>{districts.map(district => <option key={district}>{district}</option>)}</select>
+                  </Field>)}
+                </div>
+              </fieldset>
+              <label className="check"><input type="checkbox" name="waived" disabled={controlsBusy} /> Apply fee waiver (demo)</label>
+              <button type="submit" disabled={controlsBusy}>{applyState.busy ? 'Submitting…' : 'Submit application'}</button>
+            </form>
+            <Feedback {...applyState} />
+            {receipt && <div className="receipt">
+              <h3>Save your application credentials</h3>
+              <p>Exam {receipt.exam}. Save both values securely for your next visit. Treat the private access key like a password.</p>
+              <div className="receipt-row">
+                <div><span>Application reference</span><code>{receipt.reference}</code></div>
+                <button type="button" className="secondary" onClick={() => copy(receipt.reference, 'Application reference')}>Copy reference</button>
+              </div>
+              <div className="receipt-row">
+                <div><span>Private access key</span><code id="receipt-key">{showReceiptKey ? receipt.key : 'Key hidden'}</code></div>
+                <div className="receipt-actions">
+                  <button type="button" className="secondary" aria-controls="receipt-key" aria-expanded={showReceiptKey} onClick={() => setShowReceiptKey(!showReceiptKey)}>{showReceiptKey ? 'Hide private key' : 'Show private key'}</button>
+                  <button type="button" className="secondary" onClick={() => copy(receipt.key, 'Private access key')}>Copy key</button>
+                </div>
+              </div>
+              <Feedback message={copyMessage} />
+              <div className="operator-actions">
+                <button type="button" disabled={controlsBusy} onClick={() => openCandidatePanel('status')}>Check My Application</button>
+                <button type="button" className="secondary" disabled={controlsBusy} onClick={() => openOperator({ exam: receipt.exam, reference: receipt.reference })}>Process this demo application</button>
+              </div>
+            </div>}
+          </section>
+          <section id="status" hidden={candidatePanel !== 'status'} className="panel workspace" aria-labelledby="status-title">
+            <div className="panel-heading">
+              <h1 id="status-title" tabIndex={-1}>Check My Application</h1>
+              <p>Use the reference and private key issued with your application.</p>
+            </div>
+            <form className="lookup-form" onSubmit={lookup} noValidate aria-busy={Boolean(lookupState.busy)}>
               <div className="fields two">
-                <label>Exam ID<input name="exam" defaultValue="demo" required maxLength={100} /></label>
-                <label>Date of birth<input name="dob" type="date" autoComplete="bday" required /></label>
+                <Field name="application-reference" label="Application reference" error={lookupErrors['application-reference']}>
+                  <input required value={reference} autoCapitalize="characters" spellCheck={false} placeholder="PH-…" disabled={controlsBusy} onChange={event => editCredentials(setReference, event.target.value)} />
+                </Field>
+                <div className="key-field">
+                  <label htmlFor="access-key">Private access key</label>
+                  <div className="key-row">
+                    <input id="access-key" required type={showKey ? 'text' : 'password'} value={key} autoComplete="off" spellCheck={false}
+                      aria-invalid={lookupErrors['access-key'] ? true : undefined} aria-describedby={lookupErrors['access-key'] ? 'access-key-error' : undefined}
+                      disabled={controlsBusy} onChange={event => editCredentials(setKey, event.target.value)} />
+                    <button type="button" className="secondary" onClick={() => setShowKey(!showKey)} aria-controls="access-key">{showKey ? 'Hide key' : 'Show key'}</button>
+                  </div>
+                  {lookupErrors['access-key'] && <p className="field-error" id="access-key-error">{lookupErrors['access-key']}</p>}
+                </div>
               </div>
-            </fieldset>
-            <fieldset disabled={locked || Boolean(downloadState.busy)}>
-              <legend>Exam preferences</legend>
-              <div className="fields three">
-                {['first', 'second', 'third'].map((name, index) => <label key={name}>District {index + 1}
-                  <select name={name} defaultValue={districts[index]}>{districts.map(district => <option key={district}>{district}</option>)}</select>
-                </label>)}
-              </div>
-              <label>Accessibility support<select name="accessibility">
-                <option value="0">No support needed</option>
-                <option value="1">Ground floor</option>
-                <option value="2">Scribe</option>
-                <option value="3">Ground floor and scribe</option>
-              </select></label>
-              <label className="check"><input type="checkbox" name="waived" /> Apply fee waiver (demo)</label>
-            </fieldset>
-            <button type="submit" disabled={locked || Boolean(downloadState.busy)}>{applyState.busy ? 'Submitting…' : 'Submit application'}</button>
-          </form>
-          <Feedback {...applyState} />
-          {receipt && <div className="receipt">
-            <h3>Application details</h3>
-            <p>Exam {receipt.exam}. Save both credentials for your next visit.</p>
-            <div className="receipt-row">
-              <div><span>Application reference</span><code>{receipt.reference}</code></div>
-              <button type="button" className="secondary" onClick={() => copy(receipt.reference, 'Application reference')}>Copy reference</button>
-            </div>
-            <div className="receipt-row">
-              <div><span>Private access key</span><small>Keep this key private.</small></div>
-              <button type="button" className="secondary" onClick={() => copy(receipt.key, 'Private access key')}>Copy key</button>
-            </div>
-            <Feedback message={copyMessage} />
-            <button type="button" className="secondary operator-shortcut" onClick={() => setOperator({ exam: receipt.exam, reference: receipt.reference })}>Process this demo application</button>
-          </div>}
-        </section>
-        <section id="status" className="panel status-panel" aria-labelledby="status-title">
-          <div className="panel-heading">
-            <h2 id="status-title">Check application status</h2>
-            <p>Use the reference and private key issued with your application.</p>
-          </div>
-          <form onSubmit={lookup} aria-busy={Boolean(lookupState.busy)}>
-            <label>Application reference<input required value={reference} autoCapitalize="characters" spellCheck={false} placeholder="PH-…" disabled={locked || Boolean(downloadState.busy)} onChange={event => editCredentials(setReference, event.target.value)} /></label>
-            <div className="key-field">
-              <label htmlFor="access-key">Private access key</label>
-              <div className="key-row">
-                <input id="access-key" required type={showKey ? 'text' : 'password'} value={key} autoComplete="off" spellCheck={false} disabled={locked || Boolean(downloadState.busy)} onChange={event => editCredentials(setKey, event.target.value)} />
-                <button type="button" className="secondary" onClick={() => setShowKey(!showKey)} aria-controls="access-key">{showKey ? 'Hide key' : 'Show key'}</button>
-              </div>
-              <small>Treat this key like a password.</small>
-            </div>
-            <button type="submit" disabled={locked || Boolean(downloadState.busy)}>{lookupState.busy ? 'Checking status…' : 'Check status'}</button>
-          </form>
-          <Feedback {...lookupState} />
-          {manual && summary(data)}
-        </section>
-      </div>
+              <button type="submit" disabled={controlsBusy}>{lookupState.busy ? 'Checking status…' : 'Check status'}</button>
+            </form>
+            <Feedback {...lookupState} />
+          </section>
+        </div>
       </>}
     </main>
+    </div>
   </>;
 }
 

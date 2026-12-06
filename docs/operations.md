@@ -49,7 +49,7 @@ Before recording, allow time for image pulls and builds:
 docker compose up --build -d --wait
 ```
 
-During the walkthrough, open http://localhost:5173 and click **Run reviewer demo**. The UI creates a fresh sample application, then displays the assigned seat, PDF download, and published result when the workers finish. Run the live suite to demonstrate the five scenarios with an actual card-worker crash, then run the result lookup benchmark:
+During the walkthrough, open http://localhost:5173 and click **Try Sample Examination**. The UI shows six stages for a fresh fee-waived sample, then displays the assigned centre, admit-card download, and published score. Run the live suite to demonstrate the five scenarios, including the separate payment test and an actual card-worker crash, then run the result lookup benchmark:
 
 ```sh
 docker compose exec -T -e LIVE_TESTS=1 api npm test
