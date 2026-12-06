@@ -1,0 +1,11 @@
+import express from 'express';
+import {db,redis} from '../../../packages/shared/src/index.js';
+const app=express();app.use(express.json());
+app.get('/health',async(_req,res)=>{try{await db.query('SELECT 1');await redis.ping();res.json({ok:true,service:'api'});}catch{res.status(503).json({ok:false});}});
+app.post('/candidates',async(req,res)=>{const {id,name,district}=req.body;if(!id||!name||!district)return res.status(400).json({error:'id,name,district required'});try{await db.query('INSERT INTO candidates(id,name,district) VALUES($1,$2,$3) ON CONFLICT(id) DO NOTHING',[id,name,district]);res.status(201).json({id});}catch(e){res.status(500).json({error:String(e)});}});
+app.get('/candidates/:id',async(req,res)=>{const q=await db.query('SELECT id,name,district,photo_version FROM candidates WHERE id=$1',[req.params.id]);if(!q.rows.length)return res.sendStatus(404);res.json(q.rows[0]);});
+app.get('/payments/:candidateId',async(req,res)=>{const q=await db.query('SELECT id,status FROM payments WHERE candidate_id=$1',[req.params.candidateId]);res.json(q.rows);});
+app.get('/cards/:candidateId',async(req,res)=>{const q=await db.query("SELECT id,status FROM jobs WHERE kind='card' AND payload->>'candidateId'=$1 ORDER BY updated_at DESC LIMIT 1",[req.params.candidateId]);res.json(q.rows[0]??{status:'not_requested'});});
+app.get('/results/:candidateId',async(req,res)=>{const q=await db.query('SELECT id,status,score,key_version FROM answer_sheets WHERE candidate_id=$1',[req.params.candidateId]);res.json(q.rows);});
+app.get('/outbox',async(_req,res)=>{const q=await db.query('SELECT id,topic,payload FROM outbox ORDER BY id DESC LIMIT 50');res.json(q.rows);});
+app.listen(3000,()=>console.log('API on 3000'));

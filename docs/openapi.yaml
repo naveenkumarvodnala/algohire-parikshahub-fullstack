@@ -1,0 +1,15 @@
+openapi: 3.0.3
+info:
+  title: ParikshaHub starter API
+  version: 0.1.0
+  description: Incomplete draft; see README for implemented endpoints.
+servers:
+  - url: http://localhost:3000
+paths:
+  /health:
+    get:
+      responses:
+        '200':
+          description: Healthy
+        '503':
+          description: Dependency unavailable

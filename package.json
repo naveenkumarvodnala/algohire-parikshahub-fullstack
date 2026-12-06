@@ -1,0 +1,29 @@
+{
+  "name": "parikshahub",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": [
+    "services/*",
+    "workers/*",
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "test": "node --test tests/*.test.mjs",
+    "scenario": "node scripts/scenario.mjs",
+    "load": "node scripts/load.mjs"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3",
+    "tsx": "^4.19.2",
+    "@types/node": "^22.10.0",
+    "@types/express": "^4.17.21",
+    "@types/pg": "^8.11.10"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "pg": "^8.13.1",
+    "ioredis": "^5.4.2"
+  }
+}

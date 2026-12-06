@@ -1,0 +1,10 @@
+CREATE TABLE IF NOT EXISTS candidates(id TEXT PRIMARY KEY, name TEXT NOT NULL, district TEXT NOT NULL, photo_version INT NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS payments(id TEXT PRIMARY KEY, candidate_id TEXT NOT NULL REFERENCES candidates(id), gateway_reference TEXT NOT NULL UNIQUE, status TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE UNIQUE INDEX IF NOT EXISTS one_exam_fee_per_candidate ON payments(candidate_id) WHERE status='paid';
+CREATE TABLE IF NOT EXISTS centres(id TEXT PRIMARY KEY, district TEXT NOT NULL, capacity INT NOT NULL CHECK(capacity>=0), accessible_capacity INT NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS allocations(candidate_id TEXT PRIMARY KEY REFERENCES candidates(id), centre_id TEXT NOT NULL REFERENCES centres(id), shift INT NOT NULL, UNIQUE(candidate_id,shift));
+CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, kind TEXT NOT NULL, payload JSONB NOT NULL, status TEXT NOT NULL DEFAULT 'queued', updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS answer_sheets(id TEXT PRIMARY KEY, candidate_id TEXT NOT NULL, content_hash TEXT NOT NULL UNIQUE, status TEXT NOT NULL DEFAULT 'uploaded', score NUMERIC, key_version INT);
+CREATE TABLE IF NOT EXISTS answer_keys(version INT PRIMARY KEY, answers JSONB NOT NULL, final BOOLEAN NOT NULL DEFAULT FALSE);
+CREATE TABLE IF NOT EXISTS outbox(id BIGSERIAL PRIMARY KEY, topic TEXT NOT NULL, payload JSONB NOT NULL, delivered BOOLEAN NOT NULL DEFAULT FALSE, created_at TIMESTAMPTZ NOT NULL DEFAULT now());
+INSERT INTO centres(id,district,capacity,accessible_capacity) VALUES ('C1','North',100,20),('C2','South',100,20) ON CONFLICT DO NOTHING;

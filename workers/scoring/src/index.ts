@@ -1,0 +1,3 @@
+import {db,redis} from '../../../packages/shared/src/index.js';
+console.log('scoring worker ready');
+while(true){const item=await redis.brpop('queue:scoring',0);if(!item)continue;const id=item[1];try{const key=await db.query('SELECT version FROM answer_keys WHERE final=true ORDER BY version DESC LIMIT 1');if(!key.rowCount){await redis.lpush('queue:scoring',id);await new Promise(r=>setTimeout(r,1500));continue;}await db.query("UPDATE answer_sheets SET status='scored',score=0,key_version=$2 WHERE id=$1 AND status='uploaded'",[id,key.rows[0].version]);console.log('sheet processed',id);}catch(e){console.error(e);await redis.lpush('queue:scoring',id);await new Promise(r=>setTimeout(r,1000));}}
